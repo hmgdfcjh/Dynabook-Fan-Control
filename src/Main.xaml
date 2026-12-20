@@ -1,0 +1,190 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Dynabook Fan Control" Width="844" Height="785" MinWidth="710" MinHeight="530"
+        Background="#10151B" Foreground="#F3F7FB" FontFamily="Segoe UI, Microsoft YaHei UI"
+        FontSize="14" WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <SolidColorBrush x:Key="Muted" Color="#A6B5C4"/>
+    <SolidColorBrush x:Key="Mint" Color="#38DEBD"/>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="#283440"/>
+      <Setter Property="Foreground" Value="#ECF3FA"/>
+      <Setter Property="Padding" Value="14,8"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Box" CornerRadius="7" Background="{TemplateBinding Background}"
+                    Padding="{TemplateBinding Padding}" BorderThickness="1" BorderBrush="Transparent">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#8CDCCB"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="White"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".75"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value=".45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="Border" x:Key="Card">
+      <Setter Property="CornerRadius" Value="13"/>
+      <Setter Property="Background" Value="#1B242E"/>
+      <Setter Property="BorderBrush" Value="#2A3541"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="18,14"/>
+    </Style>
+    <Style TargetType="TextBlock" x:Key="Sub">
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <Style TargetType="TextBlock" x:Key="Number">
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="26"/>
+    </Style>
+    <Style TargetType="TextBlock" x:Key="Heading">
+      <Setter Property="FontSize" Value="16"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}" x:Key="Profile">
+      <Setter Property="Margin" Value="3,0"/>
+      <Setter Property="Padding" Value="2,11"/>
+      <Setter Property="FontSize" Value="15"/>
+    </Style>
+  </Window.Resources>
+  <DockPanel Margin="22,0,22,0">
+    <DockPanel DockPanel.Dock="Top" Margin="0,17,0,15" LastChildFill="False">
+      <Border Background="#1D3F3F" CornerRadius="11" Width="46" Height="46">
+        <Canvas Width="36" Height="36">
+          <Path Fill="#38DEBD" Data="M 15,14 C 9,7 14,1 22,3 C 28,5 18,10 20,14 Z M 22,15 C 29,9 35,14 33,22 C 31,28 26,18 22,20 Z M 21,22 C 27,29 22,35 14,33 C 8,31 18,26 16,22 Z M 14,21 C 7,27 1,22 3,14 C 5,8 10,18 14,16 Z"/>
+          <Ellipse Width="6" Height="6" Fill="#38DEBD" Canvas.Left="15" Canvas.Top="15"/>
+        </Canvas>
+      </Border>
+      <StackPanel Margin="13,0,0,0" VerticalAlignment="Center">
+        <TextBlock Text="Dynabook Fan Control" FontWeight="SemiBold" FontSize="21"/>
+        <TextBlock Text="PORTEGE X30W-J    /    BIOS 7.50    /    EC 6.30" Style="{StaticResource Sub}"/>
+      </StackPanel>
+      <Button Name="About" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="8,0,0,0"/>
+      <Button Name="Lang" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+    </DockPanel>
+    <DockPanel DockPanel.Dock="Bottom" Margin="0,9,0,12">
+      <Button Name="Reset" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center"/>
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock Name="Status" Foreground="{StaticResource Mint}" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="53"/>
+        <TextBlock Name="Info" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0"/>
+      </StackPanel>
+    </DockPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+      <ScrollViewer.Resources>
+        <Style TargetType="ScrollBar">
+          <Setter Property="Width" Value="7"/>
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="ScrollBar">
+                <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="Vertical">
+                  <Track.Thumb>
+                    <Thumb>
+                      <Thumb.Template>
+                        <ControlTemplate TargetType="Thumb">
+                          <Border Background="#3D4B59" Margin="2,0,0,0" CornerRadius="3"/>
+                        </ControlTemplate>
+                      </Thumb.Template>
+                    </Thumb>
+                  </Track.Thumb>
+                </Track>
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+      </ScrollViewer.Resources>
+      <StackPanel Margin="0,0,2,0">
+        <UniformGrid Columns="2">
+          <Border Style="{StaticResource Card}" Margin="0,0,6,0">
+            <StackPanel>
+              <DockPanel>
+                <TextBlock Name="Demand0" DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource Sub}"/>
+                <TextBlock Text="FAN  01" Foreground="{StaticResource Mint}" FontWeight="Bold"/>
+              </DockPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,1,0,8">
+                <TextBlock Name="Rpm0" Text="—" FontSize="35" FontWeight="SemiBold"/>
+                <TextBlock Text="RPM" Style="{StaticResource Sub}" VerticalAlignment="Bottom" Margin="9,0,0,7"/>
+              </StackPanel>
+              <Grid Height="5"><Border CornerRadius="3" Background="#34424E"/><Border Name="Bar0" CornerRadius="3" HorizontalAlignment="Left" Width="0" Background="#38DEBD"/></Grid>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="6,0,0,0">
+            <StackPanel>
+              <DockPanel>
+                <TextBlock Name="Demand1" DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource Sub}"/>
+                <TextBlock Text="FAN  02" Foreground="#91A6FF" FontWeight="Bold"/>
+              </DockPanel>
+              <StackPanel Orientation="Horizontal" Margin="0,1,0,8">
+                <TextBlock Name="Rpm1" Text="—" FontSize="35" FontWeight="SemiBold"/>
+                <TextBlock Text="RPM" Style="{StaticResource Sub}" VerticalAlignment="Bottom" Margin="9,0,0,7"/>
+              </StackPanel>
+              <Grid Height="5"><Border CornerRadius="3" Background="#34424E"/><Border Name="Bar1" CornerRadius="3" HorizontalAlignment="Left" Width="0" Background="#91A6FF"/></Grid>
+            </StackPanel>
+          </Border>
+        </UniformGrid>
+        <Border Style="{StaticResource Card}" Margin="0,12,0,0" Padding="20,10">
+          <UniformGrid Columns="3">
+            <StackPanel><TextBlock Name="PowerLabel" Style="{StaticResource Sub}"/><TextBlock Name="Watts" Style="{StaticResource Number}" Foreground="#FBC36F" Text="—"/></StackPanel>
+            <Border BorderBrush="#33414D" BorderThickness="1,0" Padding="20,0">
+              <StackPanel><TextBlock Name="TempLabel" Style="{StaticResource Sub}"/><TextBlock Name="Temp" Style="{StaticResource Number}" Foreground="#FB879A" Text="—"/></StackPanel>
+            </Border>
+            <StackPanel Margin="20,0,0,0"><TextBlock Name="CpuLabel" Style="{StaticResource Sub}"/><TextBlock Name="Cpu" Style="{StaticResource Number}" Text="—"/></StackPanel>
+          </UniformGrid>
+        </Border>
+        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+          <StackPanel>
+            <DockPanel>
+              <TextBlock Name="Active" DockPanel.Dock="Right" HorizontalAlignment="Right" Foreground="{StaticResource Mint}"/>
+              <TextBlock Name="ModeLabel" Style="{StaticResource Heading}"/>
+            </DockPanel>
+            <UniformGrid Columns="5" Name="Modes" Margin="-3,12,-3,10" IsEnabled="False">
+              <Button Name="M0" Style="{StaticResource Profile}"/><Button Name="M1" Style="{StaticResource Profile}"/>
+              <Button Name="M2" Style="{StaticResource Profile}"/><Button Name="M3" Style="{StaticResource Profile}"/>
+              <Button Name="M4" Style="{StaticResource Profile}"/>
+            </UniformGrid>
+            <TextBlock Name="Hint" Style="{StaticResource Sub}" TextWrapping="Wrap" LineHeight="20"/>
+            <Grid Name="Manual" Visibility="Collapsed" Margin="0,10,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="67"/><ColumnDefinition/><ColumnDefinition Width="62"/><ColumnDefinition Width="124"/><ColumnDefinition Width="105"/></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition Height="30"/></Grid.RowDefinitions>
+              <TextBlock Text="FAN 01" Foreground="#38DEBD" VerticalAlignment="Center"/>
+              <TextBlock Grid.Row="1" Text="FAN 02" Foreground="#91A6FF" VerticalAlignment="Center"/>
+              <Slider Name="Slider0" Grid.Column="1" Minimum="0" Maximum="100" Value="70" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"/>
+              <Slider Name="Slider1" Grid.Column="1" Grid.Row="1" Minimum="0" Maximum="100" Value="70" TickFrequency="1" IsSnapToTickEnabled="True" VerticalAlignment="Center"/>
+              <TextBlock Name="Pct0" Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <TextBlock Name="Pct1" Grid.Column="2" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <CheckBox Name="Link" Grid.Column="3" Grid.RowSpan="2" IsChecked="True" VerticalAlignment="Center" Foreground="White" VerticalContentAlignment="Center"/>
+              <Button Name="Apply" Grid.Column="4" Grid.RowSpan="2" VerticalAlignment="Center" Background="#38DEBD" Foreground="#102C28"/>
+            </Grid>
+          </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Card}" Margin="0,12,0,0" Padding="18,11">
+          <StackPanel>
+            <DockPanel LastChildFill="False">
+              <TextBlock Name="ChartLabel" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+              <Button Name="Csv" DockPanel.Dock="Right" FontSize="12" Padding="12,5"/>
+            </DockPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,7,0,6">
+              <TextBlock Foreground="#38DEBD" Text="●  FAN 01    "/>
+              <TextBlock Foreground="#91A6FF" Text="●  FAN 02    "/>
+              <TextBlock Foreground="#FBC36F" Text="●  W    "/>
+              <TextBlock Foreground="#FB879A" Text="●  TZ02"/>
+              <TextBlock Text="    /    9000 RPM   ·   45 W   ·   100 °C" Style="{StaticResource Sub}"/>
+            </StackPanel>
+            <Canvas Name="Graph" ClipToBounds="True" Height="96"/>
+            <DockPanel Margin="0,3,0,0">
+              <TextBlock Name="Now" HorizontalAlignment="Right" DockPanel.Dock="Right" Style="{StaticResource Sub}"/>
+              <TextBlock Text="−120 s" Style="{StaticResource Sub}"/>
+            </DockPanel>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

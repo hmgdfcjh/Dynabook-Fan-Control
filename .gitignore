@@ -1,0 +1,16 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.csv
+*.log
+*.zip
+*.exe
+*.dll
+*.pdb
+*.aml
+*.dsl
+*.dat
+*.dmp
+*.bin
