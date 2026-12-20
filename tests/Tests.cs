@@ -26,6 +26,11 @@ namespace DynabookFan
                 Console.WriteLine("PASS controller");
                 LevelsTests.Run();
                 Console.WriteLine("PASS fan levels");
+                SilentTunerTests.Run();
+                if (PowerCopy.Limited(0, 1600) != 1600 || PowerCopy.Limited(950, 1600) != 950
+                    || PowerCopy.Limited(2400, 1600) != 1600)
+                    throw new Exception("Silent must respect stricter limits");
+                Console.WriteLine("PASS quiet CPU tuning and user ceilings");
                 ViewTests.Run(args);
                 Console.WriteLine("PASS WPF demo and manual controls");
                 return 0;

@@ -32,16 +32,8 @@ namespace DynabookFan
             return now - start >= duration;
         }
 
-        private static int Curve(Mode mode, double c)
+        private static int Curve(double c)
         {
-            if (mode == Mode.Silent)
-            {
-                // The EC can always request more. Never restrict cooling or throttle the CPU.
-                if (c >= 75) return 50;
-                if (c >= 70) return 40;
-                if (c >= 60) return 30;
-                return 0;
-            }
             if (c >= 75) return 100;
             if (c >= 70) return 90;
             if (c >= 65) return 80;
@@ -85,6 +77,8 @@ namespace DynabookFan
                 safeSince = double.NaN;
             }
             if (mode == Mode.Boost) return Both(100);
+            // Silent reduces heat at the CPU. Leave airflow to firmware except for thermal protection.
+            if (mode == Mode.Silent) return emergency ? Both(100) : Both(0);
             if (mode == Mode.Manual)
                 return emergency ? Both(100) : new[] { manual0, manual1 };
 
@@ -107,15 +101,15 @@ namespace DynabookFan
             }
 
             // Raise promptly. Drop only after 5 s below a threshold, with a 3 C deadband.
-            int next = Curve(mode, c);
+            int next = Curve(c);
             if (next >= floor)
             {
                 floor = next;
                 lowerSince = double.NaN;
             }
-            else if (Held(ref lowerSince, Curve(mode, c + 3) < floor, seconds, 5))
+            else if (Held(ref lowerSince, Curve(c + 3) < floor, seconds, 5))
             {
-                floor = Curve(mode, c + 3);
+                floor = Curve(c + 3);
                 lowerSince = double.NaN;
             }
             return Both(floor);

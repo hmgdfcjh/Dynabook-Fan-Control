@@ -22,7 +22,7 @@ namespace DynabookFan
         {
             public DateTime At;
             public Mode Mode;
-            public int Target0, Target1;
+            public int Target0, Target1, CapMHz;
             public bool Gap;
             public double? Cpu, Watts, Temp;
             public int? Rpm0, Rpm1, Pwm0, Pwm1, Demand0, Demand1, ThermalMode;
@@ -41,9 +41,9 @@ namespace DynabookFan
         private static readonly Brush Power = Ink(0xFB, 0xC3, 0x6F);
         private static readonly Brush Thermal = Ink(0xFB, 0x87, 0x9A);
 
-        public void Add(DateTime at, Mode mode, Metrics metric, Fans fans, int target0, int target1)
+        public void Add(DateTime at, Mode mode, Metrics metric, Fans fans, int target0, int target1, int capMHz)
         {
-            var row = new Sample { At = at.ToUniversalTime(), Mode = mode, Target0 = target0, Target1 = target1 };
+            var row = new Sample { At = at.ToUniversalTime(), Mode = mode, Target0 = target0, Target1 = target1, CapMHz = capMHz };
             // Copy values now. The caller can reuse the input objects on the next tick.
             if (metric != null && metric.Valid())
             {
@@ -53,8 +53,11 @@ namespace DynabookFan
             }
             if (fans != null)
             {
-                row.Rpm0 = fans.Rpm0;
-                row.Rpm1 = fans.Rpm1;
+                if (fans.HasRpm)
+                {
+                    row.Rpm0 = fans.Rpm0;
+                    row.Rpm1 = fans.Rpm1;
+                }
                 row.Pwm0 = fans.Pwm0;
                 row.Pwm1 = fans.Pwm1;
                 row.Demand0 = fans.Demand0;
@@ -143,12 +146,13 @@ namespace DynabookFan
             using (var writer = new StreamWriter(path, false, new UTF8Encoding(true)))
             {
                 writer.WriteLine("time_utc,mode,cpu_percent,package_w,tz02_c,fan0_target_percent,fan1_target_percent," +
-                    "fan0_demand,fan1_demand,fan0_rpm,fan1_rpm,fan0_pwm_raw,fan1_pwm_raw,thermal_mode");
+                    "fan0_demand,fan1_demand,fan0_rpm,fan1_rpm,fan0_pwm_raw,fan1_pwm_raw,thermal_mode,silent_cap_mhz");
                 foreach (var row in samples)
                     writer.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                        "{0:O},{1},{2:F2},{3:F3},{4:F2},{5},{6},{7},{8},{9},{10},{11},{12},{13}",
+                        "{0:O},{1},{2:F2},{3:F3},{4:F2},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14}",
                         row.At, row.Mode, row.Cpu, row.Watts, row.Temp, row.Target0, row.Target1,
-                        row.Demand0, row.Demand1, row.Rpm0, row.Rpm1, row.Pwm0, row.Pwm1, row.ThermalMode));
+                        row.Demand0, row.Demand1, row.Rpm0, row.Rpm1, row.Pwm0, row.Pwm1, row.ThermalMode,
+                        row.CapMHz == 0 ? "" : row.CapMHz.ToString(CultureInfo.InvariantCulture)));
             }
         }
     }

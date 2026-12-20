@@ -6,8 +6,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("Dynabook Fan Control")]
 [assembly: AssemblyDescription("Experimental X30W-J fan controller written by AI (OpenAI Codex)")]
-[assembly: AssemblyVersion("0.1.0.0")]
-[assembly: AssemblyInformationalVersion("0.1.0-alpha")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyInformationalVersion("0.2.0-alpha")]
 
 namespace DynabookFan
 {
@@ -41,6 +41,7 @@ namespace DynabookFan
         internal static int Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "--watch") return Watchdog.Run(args);
+            if (args.Length > 0 && args[0] == "--silent-watch") return SilentGuard.Run(args);
             if (args.Length == 1 && args[0] == "--probe") return Probe();
             bool demo = args.Length == 1 && args[0] == "--demo";
             if (args.Length != 0 && !demo) return 2;

@@ -21,7 +21,7 @@ namespace DynabookFan
                 if (previous != 81 || Levels.Code(fan, 100, Mode.Silent) != 255)
                     throw new Exception("Peak request not reached");
             }
-            if (Levels.Code(0, 50, Mode.Silent) != 32 || Levels.Code(1, 50, Mode.Silent) != 0
+            if (Levels.Code(0, 50, Mode.Silent) != 0 || Levels.Code(1, 50, Mode.Silent) != 0
                 || Levels.Demand(1, Levels.Code(1, 1, Mode.Manual)) != 42)
                 throw new Exception("Incorrect low-end mapping");
         }

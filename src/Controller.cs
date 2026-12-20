@@ -6,6 +6,15 @@ namespace DynabookFan
     public sealed class Fans
     {
         public int Rpm0, Rpm1, Pwm0, Pwm1, Demand0, Demand1, ThermalMode;
+
+        // On this firmware the two tachometers can both jump on the same
+        // spin-down tick. Leave headroom above the observed ~8100 RPM maximum.
+        internal static bool ValidTachPair(int first, int second)
+        {
+            return first >= 0 && first <= 9000 && second >= 0 && second <= 9000;
+        }
+
+        internal bool HasRpm { get { return ValidTachPair(Rpm0, Rpm1); } }
     }
 
     public interface IFans
@@ -162,8 +171,8 @@ namespace DynabookFan
                 hardware.SetLevel(1, second);
             }
             if (first != code0 || second != code1) state = Read();
-            CheckChannel(0, first, state.Demand0, state.Rpm0, seconds, ref stopped0);
-            CheckChannel(1, second, state.Demand1, state.Rpm1, seconds, ref stopped1);
+            CheckChannel(0, first, state.Demand0, state.HasRpm ? state.Rpm0 : 0, seconds, ref stopped0);
+            CheckChannel(1, second, state.Demand1, state.HasRpm ? state.Rpm1 : 0, seconds, ref stopped1);
             guard.Pulse();
             CheckCancellation(cancelled);
             code0 = first;
@@ -180,7 +189,7 @@ namespace DynabookFan
             if (code == 0 || rpm > 0) stopped = double.NaN;
             else if (double.IsNaN(stopped)) stopped = seconds;
             else if (seconds - stopped >= 8)
-                throw new InvalidOperationException("Fan " + fan + " has reported zero RPM for 8 seconds.");
+                throw new InvalidOperationException("Fan " + fan + " has no valid nonzero RPM for 8 seconds.");
         }
 
         public void Release()

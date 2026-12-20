@@ -75,9 +75,9 @@ namespace DynabookFan
             Btn("Csv").Click += delegate { Export(); };
             Btn("About").Click += delegate
             {
-                MessageBox.Show(Window, "Dynabook Fan Control    0.1.0-alpha\n\n" +
-                    L("代码与文档由 AI（OpenAI Codex）编写。第三方实验项目，未经 Dynabook 认证。\n\n仅使用原厂驱动请求散热档位。未修改 CPU 功耗限制。关闭程序会尝试恢复原厂控制。",
-                      "Code and documentation written by AI (OpenAI Codex). Unofficial experimental project.\n\nUses the original driver. CPU limits stay unchanged. Closing the app attempts to restore factory control.") +
+                MessageBox.Show(Window, "Dynabook Fan Control    0.2.0-alpha\n\n" +
+                    L("代码与文档由 AI（OpenAI Codex）编写。第三方实验项目，未经 Dynabook 认证。\n\n仅静音模式会临时关闭睿频并限制 CPU 频率，优先降低噪声。15 W 是调节目标，原厂温控仍然有效。退出时尝试恢复电源方案和原厂风扇控制。",
+                      "Written by AI (OpenAI Codex). Unofficial experimental project.\n\nOnly Silent temporarily disables boost and limits CPU frequency. 15 W is a target. Firmware can raise fan speeds. Closing attempts to restore the power plan and firmware control.") +
                     "\n\nMIT    ·    github.com/hmgdfcjh/Dynabook-Fan-Control", L("关于", "About"));
             };
             timer.Tick += delegate { Poll(); };
@@ -118,7 +118,7 @@ namespace DynabookFan
             Text("PowerLabel", L("CPU 封装功耗", "CPU package"));
             Text("TempLabel", L("系统温区  TZ02", "Thermal zone  TZ02"));
             Text("CpuLabel", L("CPU 占用率", "CPU usage"));
-            Text("Info", L("最小化到托盘，关闭时恢复原厂控制", "Minimize to tray. Close to restore firmware control.") + "    ·    AI / OpenAI Codex");
+            Text("Info", L("最小化到托盘，退出时恢复风扇和电源方案", "Minimize to tray. Close to restore fans and power plan.") + "    ·    AI / OpenAI Codex");
             for (int i = 0; i < 5; i++) modes[i].Content = Name((Mode)i);
             Describe();
             ShowState();
@@ -138,8 +138,8 @@ namespace DynabookFan
             switch (selected)
             {
                 case Mode.Silent:
-                    hint = L("常规请求上限 50%。第二路最低约 52%，因此保持自动。温控需要时仍会加速。",
-                             "Up to 50% normally. Fan 02 stays automatic as its minimum is 52%. Thermal protection takes priority.");
+                    hint = L("图书馆静音。关闭睿频，按功耗、温度和风扇转速自动限频。目标约 15 W，过热时仍会提速。",
+                             "Quiet priority. Turbo off. CPU speed adapts to watts, heat and fan RPM. 15 W target. Thermal protection stays active.");
                     break;
                 case Mode.Enhanced:
                     hint = L("面向约 28 W 持续负载。高负载时双扇满速，功耗短暂回落时保持转速，不修改功耗限制。",
@@ -243,7 +243,7 @@ namespace DynabookFan
         private void Store(Reading data)
         {
             last = data;
-            history.Add(data.Time, data.Mode, data.Metrics, data.Fans, data.Target0, data.Target1);
+            history.Add(data.Time, data.Mode, data.Metrics, data.Fans, data.Target0, data.Target1, data.CapMHz);
         }
 
         private void Fail(Exception ex)
@@ -257,7 +257,7 @@ namespace DynabookFan
             ShowState();
             if (tray != null && tray.Visible)
             {
-                tray.ShowBalloonTip(6000, "Dynabook Fan Control", L("控制中止，请核查原厂状态。", "Control stopped. Verify firmware state."), Forms.ToolTipIcon.Error);
+                tray.ShowBalloonTip(6000, "Dynabook Fan Control", L("控制中止，请核查风扇和电源方案。", "Control stopped. Check fans and power plan."), Forms.ToolTipIcon.Error);
             }
         }
 
@@ -269,9 +269,12 @@ namespace DynabookFan
             Btn("Csv").IsEnabled = last != null || stopped;
             string prefix = worker.Demo ? L("模拟数据  ·  不操作硬件    ", "Simulation  ·  No hardware    ") : "";
             Text("Active", last == null ? "" : L("当前运行   ", "Active   ") + Name(last.Mode));
-            string status = problem != null ? L("控制已停，请核查原厂状态。", "Stopped. Check firmware control. ") + problem
+            string status = problem != null ? L("控制已停，请检查风扇和电源方案。", "Stopped. Check fans and power plan. ") + problem
                 : last == null ? L("正在检查设备与传感器…", "Checking hardware and sensors…")
                 : requested != last.Mode ? L("正在切换模式…", "Switching profile…")
+                : last.Mode == Mode.Silent ? L("睿频已关闭    ·    CPU 上限 ", "Turbo off    ·    CPU limit ") +
+                    last.CapMHz + " MHz    ·    " + (last.Fans.Demand0 == 0 && last.Fans.Demand1 == 0
+                        ? L("原厂自动散热", "Automatic cooling") : L("高温保护", "Thermal protection"))
                 : last.Fans.Demand0 == 0 && last.Fans.Demand1 == 0 ? L("两路均由原厂自动控制", "Both fans under firmware control")
                 : L("已核对风扇请求    ·    退出保护已启用", "Requests verified    ·    Watchdog active");
             Text("Status", prefix + status);
@@ -280,11 +283,12 @@ namespace DynabookFan
             Text("Watts", last == null ? "—" : last.Metrics.Watts.ToString("F1") + " W");
             Text("Temp", last == null ? "—" : last.Metrics.Temp.ToString("F1") + " °C");
             Text("Cpu", last == null ? "—" : last.Metrics.Cpu.ToString("F0") + " %");
+            bool hasRpm = last != null && last.Fans.HasRpm;
             for (int i = 0; i < 2; i++)
             {
-                int rpm = last == null ? 0 : (i == 0 ? last.Fans.Rpm0 : last.Fans.Rpm1);
+                int rpm = !hasRpm ? 0 : (i == 0 ? last.Fans.Rpm0 : last.Fans.Rpm1);
                 int demand = last == null ? 0 : (i == 0 ? last.Fans.Demand0 : last.Fans.Demand1);
-                Text("Rpm" + i, last == null ? "—" : rpm.ToString("N0"));
+                Text("Rpm" + i, !hasRpm ? "—" : rpm.ToString("N0"));
                 Text("Demand" + i, last == null ? "" : demand == 0 ? L("原厂自动", "Automatic")
                      : L("请求  ", "Request  ") + (100.0 * demand / 81).ToString("F0") + "%");
                 var bar = Item<Border>("Bar" + i);
@@ -292,7 +296,8 @@ namespace DynabookFan
             }
             history.Draw(graph);
             if (tray != null && last != null)
-                tray.Text = (worker.Demo ? "Demo  " : "") + Name(last.Mode) + "   " + last.Fans.Rpm0 + " / " + last.Fans.Rpm1 + " RPM";
+                tray.Text = (worker.Demo ? "Demo  " : "") + Name(last.Mode) + "   " +
+                    (hasRpm ? last.Fans.Rpm0 + " / " + last.Fans.Rpm1 : "— / —") + " RPM";
         }
 
         private void Export()
@@ -351,7 +356,7 @@ namespace DynabookFan
             try { worker.Pause(); }
             catch (Exception ex)
             {
-                MessageBox.Show(L("无法确认已恢复原厂。请检查两路风扇。\n", "Recovery unverified. Check both fans.\n") + ex.Message, "Dynabook Fan Control");
+                MessageBox.Show(L("无法确认恢复状态。请检查风扇和 Windows 电源方案。\n", "Recovery unverified. Check fans and Windows power plan.\n") + ex.Message, "Dynabook Fan Control");
             }
         }
     }

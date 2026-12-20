@@ -20,13 +20,7 @@ namespace DynabookFan
             if (percent == 100) return 255;
             int[] table = Tables[fan];
             int target = percent * 81;
-            if (mode == Mode.Silent)
-            {
-                // Do not round up across the 50% limit. Channel 1 starts at 42/81.
-                for (int i = table.Length - 1; i > 0; --i)
-                    if (table[i] * 100 <= Math.Min(target, 4050)) return Codes[i];
-                return 0;
-            }
+            if (mode == Mode.Silent) return 0;
             if (mode == Mode.Enhanced && target < 100 * table[1]) return 0;
             int best = 1;
             for (int i = 2; i < table.Length; ++i)

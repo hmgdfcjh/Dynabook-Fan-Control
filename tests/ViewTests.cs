@@ -60,7 +60,7 @@ namespace DynabookFan
             view.ShowInTaskbar = false;
             bool en = (string)((Button)view.FindName("Apply")).Content == "Apply";
             int phase = 0;
-            var steps = new[] { "Boost", en ? "Manual" : "手动", en ? "Original" : "原厂" };
+            var steps = new[] { "Boost", en ? "Manual" : "手动", en ? "Silent" : "静音", en ? "Original" : "原厂" };
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
             var deadline = DateTime.UtcNow.AddSeconds(15);
             timer.Tick += delegate
@@ -69,8 +69,14 @@ namespace DynabookFan
                 else if (((TextBlock)view.FindName("Active")).Text.EndsWith(steps[phase - 1]))
                 {
                     if (phase == 1) { Press(view, "M4"); Press(view, "Apply"); }
-                    if (phase == 2) Press(view, "Reset");
+                    if (phase == 2) Press(view, "M1");
                     if (phase == 3)
+                    {
+                        if (!((TextBlock)view.FindName("Status")).Text.Contains("MHz"))
+                            throw new Exception("Missing Silent CPU limit");
+                        Press(view, "Reset");
+                    }
+                    if (phase == 4)
                     {
                         view.WindowState = WindowState.Minimized;
                         timer.Stop();
@@ -82,7 +88,7 @@ namespace DynabookFan
             };
             timer.Start();
             app.Run(view);
-            if (phase != 4) throw new Exception("Demo control loop failed at phase " + phase);
+            if (phase != 5) throw new Exception("Demo control loop failed at phase " + phase);
         }
     }
 }

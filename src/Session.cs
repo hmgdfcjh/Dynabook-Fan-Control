@@ -8,7 +8,7 @@ namespace DynabookFan
         internal Mode Mode;
         internal Metrics Metrics;
         internal Fans Fans;
-        internal int Target0, Target1;
+        internal int Target0, Target1, CapMHz;
         internal DateTime Time;
     }
 
@@ -19,6 +19,8 @@ namespace DynabookFan
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly Controller controller;
         private readonly Policy demoPolicy = new Policy();
+        private readonly SilentTuner tuner = new SilentTuner();
+        private SilentGuard silent;
         private Sensors sensors;
         private bool paused;
         private bool checkRecovery;
@@ -41,6 +43,7 @@ namespace DynabookFan
                 if (Demo) return Simulate(clock.Elapsed.TotalSeconds + 120, mode, manual0, manual1);
                 try
                 {
+                    if (mode != Mode.Silent) EndSilent();
                     if (sensors == null)
                     {
                         controller.Verify();
@@ -53,10 +56,18 @@ namespace DynabookFan
                     Fans state = controller.Tick(mode, metric, clock.Elapsed.TotalSeconds, manual0, manual1,
                         () => expected != Generation);
                     checkRecovery = state.Demand0 != 0 || state.Demand1 != 0;
+                    int cap = 0;
+                    if (mode == Mode.Silent)
+                    {
+                        if (expected != Generation) return null;
+                        int requested = tuner.Step(metric, clock.Elapsed.TotalSeconds, state.Rpm0, state.Rpm1);
+                        if (silent == null) silent = new SilentGuard();
+                        cap = silent.Apply(requested);
+                    }
                     return new Reading
                     {
                         Mode = mode, Metrics = metric, Fans = state, Time = DateTime.UtcNow,
-                        Target0 = controller.Target0, Target1 = controller.Target1
+                        Target0 = controller.Target0, Target1 = controller.Target1, CapMHz = cap
                     };
                 }
                 catch (Exception failure)
@@ -69,6 +80,14 @@ namespace DynabookFan
                     throw;
                 }
             }
+        }
+
+        private void EndSilent()
+        {
+            var guard = silent;
+            silent = null;
+            tuner.Reset();
+            if (guard != null) guard.Dispose();
         }
 
         private void Clear()
@@ -90,8 +109,12 @@ namespace DynabookFan
             }
             finally
             {
-                if (sensors != null) sensors.Dispose();
-                sensors = null;
+                try { EndSilent(); }
+                finally
+                {
+                    if (sensors != null) sensors.Dispose();
+                    sensors = null;
+                }
             }
         }
 
@@ -126,7 +149,9 @@ namespace DynabookFan
             var fans = new Fans { Demand0 = d0, Demand1 = d1,
                 Rpm0 = (int)(Math.Max(4800 + wave * 780, d0 * 99) + ripple * 35),
                 Rpm1 = (int)(Math.Max(5700 + wave * 840, d1 * 100) - ripple * 35) };
+            if (mode != Mode.Silent) tuner.Reset();
             return new Reading { Time = DateTime.UtcNow, Mode = mode, Metrics = m,
+                CapMHz = mode == Mode.Silent ? tuner.Step(m, seconds, fans.Rpm0, fans.Rpm1) : 0,
                 Fans = fans, Target0 = targets[0], Target1 = targets[1] };
         }
     }

@@ -36,8 +36,8 @@ namespace DynabookFan
             Expect(p.Step(Mode.Manual, idle, 9, 20, 40), 100, 100, "Hold after heat");
             Expect(p.Step(Mode.Manual, idle, 14, 20, 40), 20, 40, "Thermal recovery");
             Expect(p.Step(Mode.Silent, idle, 15, 0, 0), 0, 0, "Quiet idle");
-            Expect(p.Step(Mode.Silent, Sample(75, 22, 70), 16, 0, 0), 50, 50, "Quiet request maximum");
-            Expect(p.Step(Mode.Silent, Sample(84, 26, 98), 17, 0, 0), 50, 50, "Quiet below override");
+            Expect(p.Step(Mode.Silent, Sample(75, 22, 70), 16, 0, 0), 0, 0, "Quiet automatic cooling");
+            Expect(p.Step(Mode.Silent, Sample(84, 26, 98), 17, 0, 0), 0, 0, "Quiet below override");
             Expect(p.Step(Mode.Silent, hot, 18, 0, 0), 100, 100, "Quiet override");
             Expect(p.Step(Mode.Original, hot, 19, 0, 0), 0, 0, "Release even when hot");
 

@@ -12,7 +12,7 @@
 
 持续高负载时，处理器功耗可能在约 30 W 和 20 W 之间反复变化，风扇随之忽快忽慢。增强模式在负载升高时提前加速，并在功耗短暂回落时保持风量。只有当温度和负载都持续下降后，才解除高速请求。
 
-> **开发中，尚未发布二进制安装包。** 目前的实机证据来自一台机器的短时接口测试。两路风扇分别达到 8033 和 8091 RPM。撤回请求后，风扇先停转，再随温度回升自行启动。这个结果不代表所有模式、异常恢复和长期散热表现均已通过验证。
+> **v0.2.0-alpha 开发中。** 静音模式会临时调整 Windows 电源计划，降低峰值性能。约 15 W 是 CPU 封装功耗的调节目标，实际功耗可能短时或持续高于目标。请先阅读[安全与恢复说明](docs/Safety.md)。
 
 ## 适用范围
 
@@ -46,23 +46,38 @@
 
 ## 五种模式
 
-已完成[双通道请求档位标定](docs/Calibration.md)。手动非零目标会取最近的可用档位，两路最低分别约为 49% 和 52%。静音常规上限为 50%，因此第二路保持自动。百分比基于请求字段，实际转速请看 RPM。
+已完成[双通道请求档位标定](docs/Calibration.md)。手动非零目标会取最近的可用档位，两路最低分别约为 49% 和 52%。百分比基于请求字段，实际转速请看 RPM。
 
 | 模式 | 行为 |
 | --- | --- |
 | 原厂 Original | 撤回本程序的风扇请求，由原厂控制器自动调节。风扇可以继续转动。 |
-| 静音 Silent | 常规策略最多请求 50%。原厂温控和高温保护仍可提高转速，无法保证实际转速始终低于 50%。 |
+| 静音 Silent | 适合图书馆等安静环境。通过调节处理器频率减少发热，平时两路均由原厂调速，不强制把风扇限制在 50%。 |
 | 增强 Enhanced | 为约 28 W 的持续负载提前散热。CPU 降功耗时保持高速，避免风扇随短暂的功耗变化反复降档。 |
 | Boost | 持续请求双风扇最高档。实测从常规转速升至约 8000 RPM 需要约 27 秒。 |
 | 手动 Manual | 联动或分别调整两个百分比，然后点击“应用”。0% 表示撤回请求，实际 RPM 取决于硬件档位和原厂温控。 |
 
-增强模式在 TZ02 达到 75°C 时立即请求并保持最高档。即使温度较低，只要高负载状态（CPU 占用率 ≥85% 或封装功耗 ≥26 W）持续 2 秒，也会触发同一策略。解除条件为 TZ02 <60°C、占用率 ≤60%、功耗 ≤20 W 三项同时持续 30 秒。静音和手动模式在 TZ02 ≥85°C 时也会请求最高档。具体逻辑见 [Policy.cs](src/Policy.cs)。
+### 静音模式如何降低噪声
 
-**28 W 是散热设计目标。** 程序不改 CPU 功耗限制、睿频设置或固件温度保护，实际持续功耗由平台决定。若温度持续升高而风扇无响应，请停止高负载任务并按[安全说明](docs/Safety.md)处理。
+静音优先降低噪声。初始频率上限为 1600 MHz。持续超过 15 W、系统温区达到 62°C，或任一风扇超过 3700 / 4000 RPM 的对应阈值，都会触发降频。持续高负载时不主动回升。只有持续低负载、低温、低转速 30 秒后才逐步放宽上限。调节范围为 800–1700 MHz，保留原计划中更低的频率上限。[调节逻辑](src/SilentTuner.cs)
+
+请先切换到静音，等状态栏显示“睿频已关闭”和 MHz 上限，再打开高负载应用。刚结束重负载时，风扇可能继续排热。CSV 最后一列 `silent_cap_mhz` 是已写入的频率上限，其他模式留空。
+
+仅静音模式使用当前 Windows 电源计划的临时副本。程序在副本中关闭插电和电池供电时的睿频，再依据封装功耗、CPU 占用率、TZ02 和双风扇转速自动调整[最高频率（MHz）](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/options-for-perf-state-engine-maxfrequency)。原计划的设置保留不变。程序不改写 [Intel 封装功耗限制 PL1、PL2](https://cdrdv2-public.intel.com/631121/631121_TGL%20Datasheet%20Volume1of2%20rev012_PUBLIC.pdf#page=70)。
+
+风扇停转时测速可能短暂失真。任一路超过 9000 RPM 时，界面和导出记录会将这组转速留空。静音模式仍响应温度和功耗变化。
+
+原厂温控仍可随时提高风扇转速。TZ02 达到 85°C 时，静音和手动模式都会请求双扇最高档。离开静音、暂停、退出或监测失败时，程序会尝试恢复原计划。如果你在 Windows 中另选了电源计划，程序会尊重手动选择。
+
+### 增强模式如何减少转速波动
+
+增强模式在 TZ02 达到 75°C 时立即请求并保持最高档。即使温度较低，只要高负载状态（CPU 占用率 ≥85% 或封装功耗 ≥26 W）持续 2 秒，也会触发同一策略。解除条件为 TZ02 <60°C、占用率 ≤60%、功耗 ≤20 W 三项同时持续 30 秒。具体逻辑见 [Policy.cs](src/Policy.cs)。
+
+**28 W 是散热设计目标。** 增强、原厂、Boost 和手动模式均沿用正常的 Windows 电源设置，实际持续功耗由平台决定。若温度持续升高而风扇无响应，请停止高负载任务并按[安全说明](docs/Safety.md)处理。
 
 ## 后续验证
 
 - 标定中间档位的实测转速，确认各通道可达到的调速范围。
+- 分别验证静音模式在插电和电池供电时的功耗、噪声与原计划恢复行为。
 - 对比原厂与增强模式的连续负载记录，评估功耗与风量波动。
 - 复核异常退出、看门狗恢复、睡眠与唤醒行为，再发布可执行文件。
 
@@ -72,7 +87,7 @@
 
 ## English
 
-**Written by AI (OpenAI Codex).** This is an experimental, unofficial two-fan controller for the Dynabook PORTEGE X30W-J. It is under development, with no binary release yet. Read the [AI disclosure](AI_DISCLOSURE.md), [safety notes](docs/Safety.md) and [interface test notes](docs/EC-Interface.md) before using real hardware. These documents are in Chinese.
+**Written by AI (OpenAI Codex).** Dynabook Fan Control is an experimental, unofficial two-fan controller for the PORTEGE X30W-J. Version 0.2.0-alpha is in development. Read the [AI disclosure](AI_DISCLOSURE.md), [safety notes](docs/Safety.md) and [interface test notes](docs/EC-Interface.md) before using real hardware.
 
 ### Compatibility and quick start
 
@@ -84,16 +99,24 @@ Start in Original mode and verify both RPM readings. Minimize to keep the app ru
 
 ### Profiles
 
-The [calibration table](docs/Calibration.md) maps requests to discrete firmware levels. Positive manual settings round to the nearest nonzero request, starting at roughly 49% and 52% respectively. Silent leaves the second channel on automatic under normal conditions. Percentages are relative to the maximum request. Read the tachometers for actual RPM.
+For quiet spaces, select Silent before launching a heavy workload and wait for the MHz limit in the status bar. Silent starts at 1600 MHz. It can reduce the ceiling when either fan speeds up, TZ02 rises or package power stays above 15 W. It does not increase the ceiling under sustained load. Recovery requires 30 seconds of quiet, cool, light use. The range is 800–1700 MHz, respecting lower existing caps. The CSV field `silent_cap_mhz` reports the configured ceiling.
+
+The [calibration table](docs/Calibration.md) maps requests to discrete firmware levels. Positive manual settings round to the nearest nonzero request, starting at roughly 49% and 52% respectively. Percentages are relative to the maximum request. Read the tachometers for actual RPM.
 
 | Mode | Behavior |
 | --- | --- |
 | Original | Releases the app's requests. Firmware can still run either fan. |
-| Silent | Normally requests up to 50%. Firmware demand and thermal protection can exceed that target. |
+| Silent | For libraries and quiet spaces. Targets about 15 W of CPU package power through frequency control. Both fans normally follow firmware demand without a 50% speed cap. |
 | Enhanced | Anticipates sustained workloads around 28 W and holds airflow through short power drops. It does not set a CPU power limit or guarantee sustained wattage. |
 | Boost | Requests the highest firmware level on both fans until the mode changes or control ends. |
 | Manual | Link both channels or adjust each separately, then select Apply. At 0% the app releases the request. Actual RPM depends on firmware levels and cooling demand. |
 
-Short interface trials on one machine reached individual peaks of 8033 and 8091 RPM. Both fans stopped after cooldown and restarted automatically. Further testing is planned for intermediate fan levels, sustained workloads, watchdog recovery and suspend/resume. If temperature keeps rising without airflow, stop heavy workloads and return to Original. Shut down if you cannot confirm normal cooling.
+### Silent mode and recovery
+
+Only Silent switches to a temporary copy of the active Windows power plan. It disables turbo boost on AC and battery in that copy and adjusts the [maximum processor frequency in MHz](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/options-for-perf-state-engine-maxfrequency) using package power, CPU utilization, TZ02 and both fan speeds. This reduces peak performance. Power can spike or stay above 15 W because the app leaves [Intel package power limits](https://cdrdv2-public.intel.com/631121/631121_TGL%20Datasheet%20Volume1of2%20rev012_PUBLIC.pdf#page=70) unchanged. Firmware can raise fan speeds at any time. Silent and Manual request full speed at 85°C on TZ02.
+
+Tachometers can briefly report spurious values during spin-down. If either exceeds 9000 RPM, the UI and CSV leave a gap for the pair. Silent still responds to temperature and package power.
+
+Leaving Silent, pausing, closing or losing monitoring triggers an attempt to restore the original plan. A plan you select manually in Windows takes precedence. If the temporary plan remains active after a system failure, reselect your original plan in Control Panel → Power Options. If temperature keeps rising without airflow, stop heavy workloads and return to Original. Shut down if you cannot confirm normal cooling.
 
 Report issues with device and firmware versions and redacted readings only. Distributed under the [MIT License](LICENSE).

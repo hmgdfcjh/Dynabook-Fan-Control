@@ -160,8 +160,8 @@ namespace DynabookFan
             r.State.Rpm1 = 0;
             var warm = new Metrics { Temp = 78, Watts = 22, Cpu = 75 };
             for (int t = 0; t <= 10; ++t) r.Control.Tick(Mode.Silent, warm, t, 0, 0);
-            Check(r.Writes == 1 && r.State.Demand0 == 40 && r.State.Demand1 == 0,
-                  "Quiet mode should leave the second channel with the EC");
+            Check(r.Writes == 0 && r.State.Demand0 == 0 && r.State.Demand1 == 0,
+                  "Quiet mode should leave both channels with the EC");
             r.Control.Release();
             var busy = new Metrics { Temp = 45, Watts = 28, Cpu = 95 };
             for (int t = 0; t <= 2; ++t) r.Control.Tick(Mode.Enhanced, busy, t, 0, 0);
@@ -210,6 +210,16 @@ namespace DynabookFan
             for (int t = 0; t < 8; ++t) r.Control.Tick(Mode.Manual, Idle, t, 0, t < 4 ? 50 : 100);
             Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 8, 0, 0));
             Check(r.Disarms == 1, "Stalled fan did not trigger release");
+
+            r = Running();
+            r.State.Rpm0 = 8033;
+            r.State.Rpm1 = 8091;
+            Check(r.State.HasRpm, "Full-speed tachometers should be valid");
+            r.State.Rpm1 = 57000;
+            Check(!r.State.HasRpm, "Bad tachometer pair during spin-down");
+            r.Control.Tick(Mode.Boost, Idle, 1, 0, 0);
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 9, 0, 0));
+            Check(r.Disarms == 1, "Invalid tachometers must not mask a stalled fan");
 
             r = Running();
             r.FailRestore = true;
