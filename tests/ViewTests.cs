@@ -1,7 +1,10 @@
 using System;
 using System.IO;
+using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -10,85 +13,105 @@ namespace DynabookFan
 {
     internal static class ViewTests
     {
-        private static void Press(Window view, string name)
+        private static void Check(bool ok, string why)
         {
-            ((Button)view.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!ok) throw new Exception(why);
+        }
+
+        private static void Press(Window window, string name)
+        {
+            ((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
+        private static bool Active(Window window, string name)
+        {
+            return AutomationProperties.GetItemStatus((Button)window.FindName(name)) == "已启用";
+        }
+
+        private static void Preview(Window window, string path)
+        {
+            var root = (FrameworkElement)window.Content;
+            root.UpdateLayout();
+            var png = new PngBitmapEncoder();
+            var image = new RenderTargetBitmap((int)Math.Ceiling(window.Width * 1.25),
+                (int)Math.Ceiling(window.Height * 1.25), 120, 120, PixelFormats.Pbgra32);
+            image.Render(root);
+            png.Frames.Add(BitmapFrame.Create(image));
+            using (var file = File.Create(path)) png.Save(file);
         }
 
         internal static void Run(string[] args)
         {
-            var app = new Application();
+            foreach (object bad in new object[] { null, "Original", "Manual", "Invalid", "3", 3, "Silent" })
+                Check(Profiles.Decode(bad) == Mode.Silent, "Invalid profile did not default to Silent");
+            Check(Profiles.Decode("Enhanced") == Mode.Enhanced && Profiles.Decode("Boost") == Mode.Boost,
+                "Profile round trip");
+
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var panel = new PanelWindow(new Session(true));
-            var view = panel.Window;
-            var root = (FrameworkElement)view.Content;
-            root.Measure(new Size(828, 747));
-            root.Arrange(new Rect(0, 0, 828, 747));
-            panel.PrimeDemo();
-            root.UpdateLayout();
-            if (((Canvas)view.FindName("Graph")).Children.Count < 9)
-                throw new Exception("No history plot");
-            Press(view, "M4");
-            var left = (Slider)view.FindName("Slider0");
-            var right = (Slider)view.FindName("Slider1");
-            left.Value = 83;
-            if (right.Value != 83 || right.IsEnabled) throw new Exception("Fans did not link");
-            ((CheckBox)view.FindName("Link")).IsChecked = false;
-            right.Value = 64;
-            if (!right.IsEnabled || left.Value != 83) throw new Exception("Independent targets failed");
-            Press(view, "Lang");
-            if ((string)((Button)view.FindName("Apply")).Content != "Apply") throw new Exception("Language switch");
-            if (args.Length < 2 || args[1] != "en") Press(view, "Lang");
-            root.UpdateLayout();
-            if (args.Length > 0)
-            {
-                var image = new RenderTargetBitmap(828, 747, 96, 96, PixelFormats.Pbgra32);
-                var drawing = new DrawingVisual();
-                using (var dc = drawing.RenderOpen())
-                {
-                    dc.DrawRectangle(view.Background, null, new Rect(0, 0, 828, 747));
-                    dc.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.Fill }, null,
-                        new Rect(22, 17, root.ActualWidth, root.ActualHeight - 29));
-                }
-                image.Render(drawing);
-                var png = new PngBitmapEncoder();
-                png.Frames.Add(BitmapFrame.Create(image));
-                using (var file = File.Create(args[0])) png.Save(file);
-            }
-            // Exercise the actual dispatcher, timer, profile buttons, tray hide and close path.
-            // The window is never visible and the session has no hardware adapter.
+            var view = app.MainWindow = panel.Window;
             view.Opacity = 0;
-            view.ShowInTaskbar = false;
-            bool en = (string)((Button)view.FindName("Apply")).Content == "Apply";
+            view.ShowActivated = false;
+            Check(((UniformGrid)view.FindName("Modes")).Children.Count == 3, "Profile count");
+            Check(view.Left + view.Width <= SystemParameters.WorkArea.Right &&
+                  view.Top + view.Height <= SystemParameters.WorkArea.Bottom, "Panel covers taskbar");
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+            var signal = new EventWaitHandle(false, EventResetMode.AutoReset);
+            var wake = Program.Listen(signal, panel);
             int phase = 0;
-            var steps = new[] { "Boost", en ? "Manual" : "手动", en ? "Silent" : "静音", en ? "Original" : "原厂" };
-            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
-            var deadline = DateTime.UtcNow.AddSeconds(15);
+            var deadline = DateTime.UtcNow.AddSeconds(12);
             timer.Tick += delegate
             {
-                if (phase == 0) { Press(view, "M3"); phase++; }
-                else if (((TextBlock)view.FindName("Active")).Text.EndsWith(steps[phase - 1]))
+                if (phase == 0 && Active(view, "M1"))
                 {
-                    if (phase == 1) { Press(view, "M4"); Press(view, "Apply"); }
-                    if (phase == 2) Press(view, "M1");
-                    if (phase == 3)
-                    {
-                        if (!((TextBlock)view.FindName("Status")).Text.Contains("MHz"))
-                            throw new Exception("Missing Silent CPU limit");
-                        Press(view, "Reset");
-                    }
-                    if (phase == 4)
-                    {
-                        view.WindowState = WindowState.Minimized;
-                        timer.Stop();
-                        view.Close();
-                    }
+                    Check(!view.IsVisible, "Tray startup showed the window");
+                    signal.Set();
                     phase++;
                 }
-                if (DateTime.UtcNow > deadline) { timer.Stop(); view.Close(); }
+                else if (phase == 1 && view.IsVisible)
+                {
+                    view.UpdateLayout();
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        var bar = (ProgressBar)view.FindName("Bar" + i);
+                        Check(bar.Value > 0 && bar.Value < bar.Maximum, "Gauge has no value");
+                        var fill = (Border)bar.Template.FindName("PART_Indicator", bar);
+                        Check(Math.Abs(fill.ActualWidth - bar.ActualWidth * bar.Value / bar.Maximum) < 2,
+                            "Gauge fill width");
+                    }
+                    if (args.Length > 0) Preview(view, args[0]);
+                    Press(view, "M2");
+                    phase++;
+                }
+                else if (phase == 2 && Active(view, "M2"))
+                {
+                    Press(view, "Dismiss");
+                    Check(!view.IsVisible && Active(view, "M2"), "Dismiss lost the current profile");
+                    signal.Set();
+                    Press(view, "M3");
+                    phase++;
+                }
+                else if (phase == 3 && view.IsVisible && Active(view, "M3"))
+                {
+                    view.Close();
+                    Check(!view.IsVisible && Active(view, "M3"), "Close did not keep Boost in the tray");
+                    panel.Reveal();
+                    Press(view, "M1");
+                    phase++;
+                }
+                else if (phase == 4 && Active(view, "M1"))
+                {
+                    Check(view.IsVisible, "Could not reopen the panel");
+                    phase++;
+                    timer.Stop();
+                    panel.Exit();
+                }
+                if (DateTime.UtcNow > deadline) { timer.Stop(); panel.Exit(); }
             };
-            timer.Start();
-            app.Run(view);
-            if (phase != 5) throw new Exception("Demo control loop failed at phase " + phase);
+            app.Startup += delegate { panel.Start(true); timer.Start(); };
+            try { app.Run(); }
+            finally { wake.Unregister(null); signal.Dispose(); }
+            Check(phase == 5, "Tray loop failed at phase " + phase);
         }
     }
 }

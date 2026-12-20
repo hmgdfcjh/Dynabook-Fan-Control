@@ -52,10 +52,6 @@ namespace DynabookFan
         private int code0, code1;
         private double stopped0 = double.NaN, stopped1 = double.NaN;
 
-        // Requested percentages, independent of observed PWM and tachometer values.
-        public int Target0 { get; private set; }
-        public int Target1 { get; private set; }
-
         public Controller() : this(new Hardware(), () => new Guard()) { }
 
         internal Controller(IFans hardware, Func<IGuard> newGuard)
@@ -89,17 +85,12 @@ namespace DynabookFan
                 throw new InvalidOperationException("Another fan request is active. Close the other controller first.");
         }
 
-        public Fans Tick(Mode mode, Metrics metrics, double seconds, int manual0, int manual1)
-        {
-            return Tick(mode, metrics, seconds, manual0, manual1, null);
-        }
-
         private static void CheckCancellation(Func<bool> cancelled)
         {
             if (cancelled != null && cancelled()) throw new OperationCanceledException("Fan update cancelled.");
         }
 
-        public Fans Tick(Mode mode, Metrics metrics, double seconds, int manual0, int manual1, Func<bool> cancelled)
+        public Fans Tick(Mode mode, Metrics metrics, double seconds, Func<bool> cancelled = null)
         {
             lock (gate)
             {
@@ -107,8 +98,8 @@ namespace DynabookFan
                 {
                     if (!verified) throw new InvalidOperationException("Fan hardware is not verified.");
                     CheckCancellation(cancelled);
-                    int[] targets = policy.Step(mode, metrics, seconds, manual0, manual1);
-                    int first = Levels.Code(0, targets[0], mode), second = Levels.Code(1, targets[1], mode);
+                    int target = policy.Step(mode, metrics, seconds);
+                    int first = Levels.Code(0, target, mode), second = Levels.Code(1, target, mode);
                     Fans state;
                     if (first == 0 && second == 0)
                     {
@@ -120,8 +111,6 @@ namespace DynabookFan
                     {
                         state = Apply(first, second, seconds, cancelled);
                     }
-                    Target0 = targets[0];
-                    Target1 = targets[1];
                     return state;
                 }
                 catch (Exception error)
@@ -207,7 +196,7 @@ namespace DynabookFan
             bool outstanding = issued;
             guard = null;
             issued = false;
-            code0 = code1 = Target0 = Target1 = 0;
+            code0 = code1 = 0;
             stopped0 = stopped1 = double.NaN;
             if (active == null) return null;
             try

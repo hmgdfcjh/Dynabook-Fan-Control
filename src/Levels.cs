@@ -14,14 +14,13 @@ namespace DynabookFan
 
         internal static int Code(int fan, int percent, Mode mode)
         {
-            if (fan < 0 || fan > 1 || percent < 0 || percent > 100)
+            if (fan < 0 || fan > 1 || percent < 0 || percent > 100 || !Enum.IsDefined(typeof(Mode), mode))
                 throw new ArgumentOutOfRangeException();
             if (percent == 0 || mode == Mode.Original) return 0;
             if (percent == 100) return 255;
             int[] table = Tables[fan];
             int target = percent * 81;
-            if (mode == Mode.Silent) return 0;
-            if (mode == Mode.Enhanced && target < 100 * table[1]) return 0;
+            if (mode != Mode.Enhanced || target < 100 * table[1]) return 0;
             int best = 1;
             for (int i = 2; i < table.Length; ++i)
                 if (Math.Abs(table[i] * 100 - target) < Math.Abs(table[best] * 100 - target)) best = i;

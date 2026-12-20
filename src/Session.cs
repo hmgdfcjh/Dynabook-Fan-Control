@@ -8,8 +8,7 @@ namespace DynabookFan
         internal Mode Mode;
         internal Metrics Metrics;
         internal Fans Fans;
-        internal int Target0, Target1, CapMHz;
-        internal DateTime Time;
+        internal int CapMHz;
     }
 
     // One sample per UI tick. If the UI freezes it cannot keep the watchdog alive.
@@ -35,12 +34,12 @@ namespace DynabookFan
 
         internal int Generation { get { return System.Threading.Volatile.Read(ref generation); } }
 
-        internal Reading Poll(int expected, Mode mode, int manual0, int manual1)
+        internal Reading Poll(int expected, Mode mode)
         {
             lock (sync)
             {
                 if (paused || expected != Generation) return null;
-                if (Demo) return Simulate(clock.Elapsed.TotalSeconds + 120, mode, manual0, manual1);
+                if (Demo) return Simulate(clock.Elapsed.TotalSeconds + 120, mode);
                 try
                 {
                     if (mode != Mode.Silent) EndSilent();
@@ -53,7 +52,7 @@ namespace DynabookFan
                     Metrics metric = sensors.Read();
                     if (expected != Generation) return null;
                     if (mode != Mode.Original) checkRecovery = true;
-                    Fans state = controller.Tick(mode, metric, clock.Elapsed.TotalSeconds, manual0, manual1,
+                    Fans state = controller.Tick(mode, metric, clock.Elapsed.TotalSeconds,
                         () => expected != Generation);
                     checkRecovery = state.Demand0 != 0 || state.Demand1 != 0;
                     int cap = 0;
@@ -66,8 +65,7 @@ namespace DynabookFan
                     }
                     return new Reading
                     {
-                        Mode = mode, Metrics = metric, Fans = state, Time = DateTime.UtcNow,
-                        Target0 = controller.Target0, Target1 = controller.Target1, CapMHz = cap
+                        Mode = mode, Metrics = metric, Fans = state, CapMHz = cap
                     };
                 }
                 catch (Exception failure)
@@ -137,22 +135,36 @@ namespace DynabookFan
             }
         }
 
-        internal Reading Simulate(double seconds, Mode mode, int a, int b)
+        internal Reading Simulate(double seconds, Mode mode)
         {
             if (!Demo) throw new InvalidOperationException();
             double wave = Math.Sin(seconds / 8), ripple = Math.Sin(seconds * 1.73);
-            var m = new Metrics { Temp = 68 + wave * 5 + ripple * .6,
-                Watts = 24 + 5 * Math.Sin(seconds / 8 + .8) + ripple, Cpu = 86 + 7 * wave + ripple * 3 };
-            int[] targets = demoPolicy.Step(mode, m, seconds, a, b);
-            int d0 = Levels.Demand(0, Levels.Code(0, targets[0], mode));
-            int d1 = Levels.Demand(1, Levels.Code(1, targets[1], mode));
+            // Illustrative points from quiet CPU load, light-load Boost and sustained work.
+            var m = new Metrics { Cpu = 100, Watts = 27 + wave * 2 + ripple,
+                Temp = 71.1 + Math.Round(wave * 3 + ripple * .6) };
+            if (mode == Mode.Silent)
+            {
+                m.Watts = 9.8 + wave * .6 + ripple * .5;
+                m.Temp = 53.1 + Math.Round(wave * 2 + ripple);
+            }
+            else if (mode == Mode.Boost)
+            {
+                m.Cpu = 14 + wave * 4 + ripple * 2;
+                m.Watts = 6 + wave + ripple;
+                m.Temp = 48.1 + Math.Round(wave + ripple);
+            }
+            int target = demoPolicy.Step(mode, m, seconds);
+            int d0 = Levels.Demand(0, Levels.Code(0, target, mode));
+            int d1 = Levels.Demand(1, Levels.Code(1, target, mode));
+            double rpm0 = mode == Mode.Silent ? 3494 + wave * 28 : 5600 + wave * 220;
+            double rpm1 = mode == Mode.Silent ? 3720 + wave * 52 : 6000 + wave * 220;
             var fans = new Fans { Demand0 = d0, Demand1 = d1,
-                Rpm0 = (int)(Math.Max(4800 + wave * 780, d0 * 99) + ripple * 35),
-                Rpm1 = (int)(Math.Max(5700 + wave * 840, d1 * 100) - ripple * 35) };
+                Rpm0 = 29 * (int)Math.Round((Math.Max(rpm0, d0 * 8004.0 / 81) + ripple * 29) / 29),
+                Rpm1 = 29 * (int)Math.Round((Math.Max(rpm1, d1 * 8062.0 / 81) - ripple * 29) / 29) };
             if (mode != Mode.Silent) tuner.Reset();
-            return new Reading { Time = DateTime.UtcNow, Mode = mode, Metrics = m,
+            return new Reading { Mode = mode, Metrics = m,
                 CapMHz = mode == Mode.Silent ? tuner.Step(m, seconds, fans.Rpm0, fans.Rpm1) : 0,
-                Fans = fans, Target0 = targets[0], Target1 = targets[1] };
+                Fans = fans };
         }
     }
 }

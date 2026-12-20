@@ -81,7 +81,7 @@ namespace DynabookFan
         {
             var rig = new Rig();
             rig.Control.Verify();
-            rig.Control.Tick(Mode.Boost, Idle, 0, 0, 0);
+            rig.Control.Tick(Mode.Boost, Idle, 0);
             return rig;
         }
 
@@ -89,19 +89,19 @@ namespace DynabookFan
         {
             var r = new Rig();
             r.Control.Verify();
-            Reject<OperationCanceledException>(() => r.Control.Tick(Mode.Boost, Idle, 0, 0, 0, () => true));
+            Reject<OperationCanceledException>(() => r.Control.Tick(Mode.Boost, Idle, 0, () => true));
             Check(r.Arms == 0 && r.Writes == 0, "Stale sample armed a guard");
-            Reject<OperationCanceledException>(() => r.Control.Tick(Mode.Boost, Idle, 1, 0, 0, () => r.Arms > 0));
+            Reject<OperationCanceledException>(() => r.Control.Tick(Mode.Boost, Idle, 1, () => r.Arms > 0));
             Check(r.Arms == 1 && r.Pulses == 0 && r.Writes == 0 && r.Disarms == 1, "Cancelled during startup");
-            Reject<OperationCanceledException>(() => r.Control.Tick(Mode.Boost, Idle, 2, 0, 0, () => r.Pulses > 0));
+            Reject<OperationCanceledException>(() => r.Control.Tick(Mode.Boost, Idle, 2, () => r.Pulses > 0));
             Check(r.Writes == 0 && r.Restores == 0 && r.Disarms == 2, "Cancelled during first heartbeat");
             int start = r.Pulses;
-            Reject<OperationCanceledException>(() => r.Control.Tick(Mode.Boost, Idle, 3, 0, 0, () => r.Pulses >= start + 2));
+            Reject<OperationCanceledException>(() => r.Control.Tick(Mode.Boost, Idle, 3, () => r.Pulses >= start + 2));
             Check(r.Writes == 1 && r.Restores == 1 && r.Disarms == 3, "Cancellation missed a partial write");
 
             r = Running();
             r.FailRestore = true;
-            Reject<AggregateException>(() => r.Control.Tick(Mode.Boost, Idle, 1, 0, 0, () => true));
+            Reject<AggregateException>(() => r.Control.Tick(Mode.Boost, Idle, 1, () => true));
             Check(r.Restores == 1 && r.Disarms == 0, "Cancellation hid a rollback failure");
         }
 
@@ -119,13 +119,13 @@ namespace DynabookFan
             r.State.Demand1 = 0;
             Reject<InvalidOperationException>(r.Control.Release);
             Check(r.Restores == 0 && r.State.Demand0 == 40, "Overwrote a new owner after recovery");
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 1, 0, 0));
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 1));
             Check(r.Arms == 1, "Rearmed without rechecking the baseline");
 
             // Even a new request matching our last values is no longer ours.
             r = Running();
             r.Revoke = r.Recovered = true;
-            Reject<AggregateException>(() => r.Control.Tick(Mode.Boost, Idle, 1, 0, 0));
+            Reject<AggregateException>(() => r.Control.Tick(Mode.Boost, Idle, 1));
             Check(r.Restores == 0 && r.State.Demand0 == 81 && r.State.Demand1 == 81,
                   "Overwrote identical requests after lease expiry");
         }
@@ -135,21 +135,21 @@ namespace DynabookFan
             Cancellation();
             ChildRecovery();
             var r = new Rig();
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 0, 0, 0));
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 0));
             r.State.Demand1 = 34;
             Reject<InvalidOperationException>(r.Control.Verify);
             r.Control.Release();
             r.State.Demand1 = 0;
             r.Control.Verify();
-            r.Control.Tick(Mode.Original, null, 0, 0, 0);
-            r.Control.Tick(Mode.Silent, Idle, 1, 0, 0);
+            r.Control.Tick(Mode.Original, null, 0);
+            r.Control.Tick(Mode.Silent, Idle, 1);
             r.State.Demand0 = 22;
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 2, 0, 0));
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 2));
             Check(r.State.Demand0 == 22 && r.Writes == 0 && r.Restores == 0 && r.Arms == 0,
                   "Foreign request or idle controller was modified");
             r.State.Demand0 = 0;
             r.DenyArm = true;
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 3, 0, 0));
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 3));
             Check(r.Writes == 0 && r.Restores == 0, "Wrote after lease refusal");
 
             r = new Rig();
@@ -159,56 +159,61 @@ namespace DynabookFan
             r.Control.Verify();
             r.State.Rpm1 = 0;
             var warm = new Metrics { Temp = 78, Watts = 22, Cpu = 75 };
-            for (int t = 0; t <= 10; ++t) r.Control.Tick(Mode.Silent, warm, t, 0, 0);
+            for (int t = 0; t <= 10; ++t) r.Control.Tick(Mode.Silent, warm, t);
             Check(r.Writes == 0 && r.State.Demand0 == 0 && r.State.Demand1 == 0,
                   "Quiet mode should leave both channels with the EC");
             r.Control.Release();
             var busy = new Metrics { Temp = 45, Watts = 28, Cpu = 95 };
-            for (int t = 0; t <= 2; ++t) r.Control.Tick(Mode.Enhanced, busy, t, 0, 0);
+            for (int t = 0; t <= 2; ++t) r.Control.Tick(Mode.Enhanced, busy, t);
             Check(r.State.Demand0 == 81 && r.State.Demand1 == 81, "Lost load timer during zero requests");
             r.Control.Release();
 
             r = Running();
             int pulses = r.Pulses;
-            r.Control.Tick(Mode.Boost, Idle, 1, 0, 0);
+            r.Control.Tick(Mode.Boost, Idle, 1);
             Check(r.Writes == 2 && r.Pulses > pulses && r.State.Demand0 == 81 && r.State.Demand1 == 81,
                   "Repeated boost must heartbeat without rewriting");
-            r.Control.Tick(Mode.Manual, Idle, 2, 0, 100);
-            Check(r.Writes == 3 && r.State.Demand0 == 0 && r.State.Demand1 == 81 &&
-                  r.Control.Target0 == 0 && r.Control.Target1 == 100, "Independent release");
-            r.Control.Tick(Mode.Original, null, 3, 0, 0);
+            // At 50%, the first channel can request its lowest step. The second must release.
+            var mild = new Metrics { Temp = 56, Watts = 12, Cpu = 15 };
+            r.Control.Tick(Mode.Enhanced, mild, 2);
+            Check(r.Writes == 4 && r.State.Demand0 == 40 && r.State.Demand1 == 0,
+                  "Independent channel mapping");
+            r.Control.Tick(Mode.Original, null, 3);
             r.Control.Release();
-            Check(r.Restores == 1 && r.Disarms == 1 && r.Control.Target1 == 0, "Idempotent restoration");
-            r.Control.Tick(Mode.Manual, Idle, 4, 50, 50);
-            r.Control.Tick(Mode.Manual, Idle, 5, 0, 0);
+            Check(r.Restores == 1 && r.Disarms == 1 && r.State.Demand0 == 0 && r.State.Demand1 == 0,
+                  "Idempotent restoration");
+            r.Control.Tick(Mode.Enhanced, mild, 4);
+            r.Control.Tick(Mode.Silent, Idle, 5);
             Check(r.Arms == 2 && r.Disarms == 2, "New session needs a fresh guard");
 
             r = new Rig { FailWrite = 1 };
             r.Control.Verify();
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 0, 0, 0));
-            Check(r.Restores == 1 && r.Disarms == 1 && r.Control.Target0 == 0, "Partial update rollback");
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 0));
+            Check(r.Restores == 1 && r.Disarms == 1 && r.State.Demand0 == 0 && r.State.Demand1 == 0, "Partial update rollback");
             r = new Rig { WrongMaximum = true };
             r.Control.Verify();
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 0, 0, 0));
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 0));
             Check(r.Disarms == 1, "Invalid full-speed readback");
 
             r = Running();
             r.Revoke = true;
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Manual, Idle, 1, 0, 100));
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Enhanced, mild, 1));
             Check(r.Writes == 2 && r.Restores == 1 && r.Disarms == 1, "Dead guard needs parent restoration");
             r = Running();
             r.State.Demand1 = 0;
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 1, 0, 0));
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 1));
             Check(r.Writes == 2 && r.Disarms == 1, "Did not detect lost request");
             r = Running();
-            Reject<ArgumentException>(() => r.Control.Tick(Mode.Boost, new Metrics(), 1, 0, 0));
+            Reject<ArgumentException>(() => r.Control.Tick(Mode.Boost, new Metrics(), 1));
             Check(r.Disarms == 1, "Invalid sensors did not trigger release");
 
             r = new Rig();
             r.State.Rpm1 = 0;
             r.Control.Verify();
-            for (int t = 0; t < 8; ++t) r.Control.Tick(Mode.Manual, Idle, t, 0, t < 4 ? 50 : 100);
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 8, 0, 0));
+            var active = new Metrics { Temp = 62, Watts = 12, Cpu = 15 };
+            for (int t = 0; t < 4; ++t) r.Control.Tick(Mode.Enhanced, active, t);
+            for (int t = 4; t < 8; ++t) r.Control.Tick(Mode.Boost, Idle, t);
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 8));
             Check(r.Disarms == 1, "Stalled fan did not trigger release");
 
             r = Running();
@@ -217,14 +222,14 @@ namespace DynabookFan
             Check(r.State.HasRpm, "Full-speed tachometers should be valid");
             r.State.Rpm1 = 57000;
             Check(!r.State.HasRpm, "Bad tachometer pair during spin-down");
-            r.Control.Tick(Mode.Boost, Idle, 1, 0, 0);
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 9, 0, 0));
+            r.Control.Tick(Mode.Boost, Idle, 1);
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 9));
             Check(r.Disarms == 1, "Invalid tachometers must not mask a stalled fan");
 
             r = Running();
             r.FailRestore = true;
-            Reject<AggregateException>(() => r.Control.Tick(Mode.Boost, null, 1, 0, 0));
-            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 2, 0, 0));
+            Reject<AggregateException>(() => r.Control.Tick(Mode.Boost, null, 1));
+            Reject<InvalidOperationException>(() => r.Control.Tick(Mode.Boost, Idle, 2));
             Check(r.Disarms == 0 && r.Arms == 1, "Failed recovery disarmed or resumed the watchdog");
             r = Running();
             r.IgnoreRestore = true;

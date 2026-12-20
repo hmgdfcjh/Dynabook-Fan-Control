@@ -32,7 +32,7 @@ namespace DynabookFan
                     throw new Exception("Silent must respect stricter limits");
                 Console.WriteLine("PASS quiet CPU tuning and user ceilings");
                 ViewTests.Run(args);
-                Console.WriteLine("PASS WPF demo and manual controls");
+                Console.WriteLine("PASS compact panel, three profiles, tray and exit");
                 return 0;
             }
             catch (Exception ex)

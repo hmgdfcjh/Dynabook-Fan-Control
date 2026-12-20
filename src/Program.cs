@@ -6,8 +6,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("Dynabook Fan Control")]
 [assembly: AssemblyDescription("Experimental X30W-J fan controller written by AI (OpenAI Codex)")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: AssemblyInformationalVersion("0.2.0-alpha")]
+[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: AssemblyInformationalVersion("0.3.0-alpha")]
 
 namespace DynabookFan
 {
@@ -37,6 +37,12 @@ namespace DynabookFan
             return result;
         }
 
+        internal static RegisteredWaitHandle Listen(EventWaitHandle reveal, PanelWindow ui)
+        {
+            return ThreadPool.RegisterWaitForSingleObject(reveal,
+                delegate { ui.Dispatch(ui.Reveal); }, null, Timeout.Infinite, false);
+        }
+
         [STAThread]
         internal static int Main(string[] args)
         {
@@ -44,22 +50,33 @@ namespace DynabookFan
             if (args.Length > 0 && args[0] == "--silent-watch") return SilentGuard.Run(args);
             if (args.Length == 1 && args[0] == "--probe") return Probe();
             bool demo = args.Length == 1 && args[0] == "--demo";
-            if (args.Length != 0 && !demo) return 2;
+            bool tray = args.Length == 1 && args[0] == "--tray";
+            if (args.Length != 0 && !demo && !tray) return 2;
+            string suffix = demo ? ".Demo" : "";
             bool acquired;
-            using (var single = new Mutex(true, @"Global\DynabookFan.X30WJ.750" + (demo ? ".Demo" : ""), out acquired))
+            using (var reveal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\DynabookFan.X30WJ.Reveal" + suffix))
+            using (var single = new Mutex(true, @"Global\DynabookFan.X30WJ.750" + suffix, out acquired))
             {
                 if (!acquired)
                 {
-                    MessageBox.Show("程序正在运行，请检查系统托盘。\nAlready running. Check the system tray.", "Dynabook Fan Control");
-                    return 3;
+                    if (!tray) reveal.Set();
+                    return 0;
                 }
                 var worker = new Session(demo);
                 AppDomain.CurrentDomain.UnhandledException += delegate { try { worker.Pause(); } catch { } };
+                PanelWindow ui = null;
+                RegisteredWaitHandle wake = null;
                 try
                 {
-                    var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-                    var ui = new PanelWindow(worker);
-                    return app.Run(ui.Window);
+                    var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                    ui = new PanelWindow(worker);
+                    app.MainWindow = ui.Window;
+                    app.Startup += delegate
+                    {
+                        ui.Start(tray);
+                        wake = Listen(reveal, ui);
+                    };
+                    return app.Run();
                 }
                 catch (Exception ex)
                 {
@@ -69,6 +86,8 @@ namespace DynabookFan
                 }
                 finally
                 {
+                    if (wake != null) wake.Unregister(null);
+                    if (ui != null) ui.Finish();
                     try { worker.Pause(); } catch { }
                     single.ReleaseMutex();
                 }
