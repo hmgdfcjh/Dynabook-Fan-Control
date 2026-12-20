@@ -1,18 +1,32 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 
 namespace DynabookFan
 {
     internal static class ViewTests
     {
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW", ExactSpelling = true)]
+        private static extern int GetWindowLong(IntPtr handle, int index);
+
+        private static void CheckPinned(Window view)
+        {
+            const int ExtendedWindowStyle = -20, Topmost = 0x00000008;
+            IntPtr handle = new WindowInteropHelper(view).Handle;
+            Check(view.IsVisible && view.Topmost && handle != IntPtr.Zero &&
+                (GetWindowLong(handle, ExtendedWindowStyle) & Topmost) != 0, "Panel lost topmost window style");
+        }
+
         private static void Check(bool ok, string why)
         {
             if (!ok) throw new Exception(why);
@@ -48,7 +62,8 @@ namespace DynabookFan
                 "Profile round trip");
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var panel = new PanelWindow(new Session(true));
+            var session = new Session(true);
+            var panel = new PanelWindow(session);
             var view = app.MainWindow = panel.Window;
             view.Opacity = 0;
             view.ShowActivated = false;
@@ -58,7 +73,7 @@ namespace DynabookFan
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
             var signal = new EventWaitHandle(false, EventResetMode.AutoReset);
             var wake = Program.Listen(signal, panel);
-            int phase = 0;
+            int phase = 0, beforeSleep = -1;
             var deadline = DateTime.UtcNow.AddSeconds(12);
             timer.Tick += delegate
             {
@@ -70,6 +85,7 @@ namespace DynabookFan
                 }
                 else if (phase == 1 && view.IsVisible)
                 {
+                    CheckPinned(view);
                     view.UpdateLayout();
                     for (int i = 0; i < 3; ++i)
                     {
@@ -93,6 +109,7 @@ namespace DynabookFan
                 }
                 else if (phase == 3 && view.IsVisible && Active(view, "M3"))
                 {
+                    CheckPinned(view);
                     view.Close();
                     Check(!view.IsVisible && Active(view, "M3"), "Close did not keep Boost in the tray");
                     panel.Reveal();
@@ -101,7 +118,39 @@ namespace DynabookFan
                 }
                 else if (phase == 4 && Active(view, "M1"))
                 {
-                    Check(view.IsVisible, "Could not reopen the panel");
+                    CheckPinned(view);
+                    Press(view, "M2");
+                    Press(view, "M1");
+                    Press(view, "M3");
+                    phase++;
+                }
+                else if (phase == 5 && Active(view, "M3"))
+                {
+                    Check(!Active(view, "M1") && !Active(view, "M2") &&
+                        ((ProgressBar)view.FindName("Bar0")).Value > 7500, "Rapid switches lost the final request");
+                    beforeSleep = session.Generation;
+                    panel.OnPower(panel, new PowerModeChangedEventArgs(PowerModes.Suspend));
+                    phase++;
+                }
+                else if (phase == 6 && !((Button)view.FindName("M3")).IsEnabled)
+                {
+                    Check(session.Generation != beforeSleep && session.Poll(session.Generation, Mode.Silent) == null,
+                        "Paused session accepted a sample");
+                    Check(!Active(view, "M3") && ((ProgressBar)view.FindName("Bar0")).Value == 0,
+                        "Suspension left stale readings");
+                    panel.OnPower(panel, new PowerModeChangedEventArgs(PowerModes.Resume));
+                    phase++;
+                }
+                else if (phase == 7 && Active(view, "M3"))
+                {
+                    Check(((Button)view.FindName("M3")).IsEnabled && session.Poll(beforeSleep, Mode.Silent) == null,
+                        "Resume accepted work from the previous generation");
+                    Press(view, "M1");
+                    phase++;
+                }
+                else if (phase == 8 && Active(view, "M1"))
+                {
+                    Check(((ProgressBar)view.FindName("Bar0")).Value < 4000, "Missing quiet sample after resume");
                     phase++;
                     timer.Stop();
                     panel.Exit();
@@ -111,7 +160,8 @@ namespace DynabookFan
             app.Startup += delegate { panel.Start(true); timer.Start(); };
             try { app.Run(); }
             finally { wake.Unregister(null); signal.Dispose(); }
-            Check(phase == 5, "Tray loop failed at phase " + phase);
+            Check(phase == 9, "Tray loop failed at phase " + phase);
+            Check(session.Poll(session.Generation, Mode.Boost) == null, "Exit left the session active");
         }
     }
 }

@@ -14,6 +14,8 @@
 
 ## 如何确认恢复
 
+程序通过 [GetSystemTimes](https://learn.microsoft.com/zh-cn/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) 的内核、用户和空闲时间差计算 CPU 占用率。TZ02 和封装功耗仍从 Windows 性能计数器读取。遇到短暂计数异常时，丢弃该组读数，重建 CPU 时间基线，间隔至少 500 毫秒再采样，最多额外采两次。不会重复使用上次的有效读数。持续失败、温度数值越界或控制回读不符时，程序会尝试撤回控制。等读数恢复后，点击档位即可重新检查并启用。
+
 正常退出时，程序会尝试撤回风扇请求并核对回读。原厂控制下，风扇仍可能继续排热。退出后可用 `DynabookFan.exe --probe` 检查两路请求和热控模式，正常基线为 `requests 0/0` 和 `thermal mode 0`。
 
 离开静音、暂停、退出或监测失败时，程序会尝试恢复原电源计划。若用户另选了电源计划，程序会保留该选择。若临时计划仍在使用，请在 **控制面板 → 电源选项** 中选回原计划。
@@ -21,6 +23,8 @@
 程序意外终止或失去响应时，独立看门狗会尝试恢复。系统卡死、驱动失效或断电可能阻止恢复。若温度持续升高而风扇没有响应，或程序报告恢复失败，请停止高负载任务、从托盘退出并核对散热和电源计划。如果仍无法确认散热正常，请保存工作并关机。
 
 ## Safety and recovery
+
+CPU utilization uses [GetSystemTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) deltas. Temperature and package power still use PDH. Transient sample errors discard the entire reading and allow up to two fresh samples at least 500 ms apart. Persistent failure, out-of-range temperature or a control readback mismatch triggers an attempt to release control. Select a profile to retry after recovery.
 
 Before first use, note your current Windows power plan and keep the vents clear. Check compatibility and avoid other fan controllers. **× and Alt+F4 leave control active. Right-click the tray icon and choose exit to release the fans.** The last successful profile, even Boost, resumes on the next launch.
 

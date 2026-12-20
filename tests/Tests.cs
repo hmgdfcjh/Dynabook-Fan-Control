@@ -20,6 +20,10 @@ namespace DynabookFan
                     }
                 }
                 Console.WriteLine("PASS embedded Main.xaml XML");
+                SensorTests.Run();
+                Console.WriteLine("PASS CPU times, sample recovery and bounded failures");
+                PowerSourceTests.Run();
+                Console.WriteLine("PASS AC and battery source changes");
                 PolicyTests.Run();
                 Console.WriteLine("PASS cooling profiles");
                 ControllerTests.Run();

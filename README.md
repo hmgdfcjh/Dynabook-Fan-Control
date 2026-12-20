@@ -1,6 +1,6 @@
 # Dynabook Fan Control
 
-**v0.3.0-alpha · 由 AI（OpenAI Codex）编写 · Written by AI (OpenAI Codex)**
+**v0.3.2-alpha · 由 AI（OpenAI Codex）编写 · Written by AI (OpenAI Codex)**
 
 适用于 Dynabook PORTEGE X30W-J 的 Windows 双风扇控制工具。第三方实验项目，未获 Dynabook 官方认证。
 
@@ -10,9 +10,11 @@
 
 ## 使用方法
 
-双击 `DynabookFan.exe`，中文小窗会出现在屏幕右下角。三条进度条分别显示两路风扇的实测转速和系统温区 TZ02。**TZ02 不能代替 CPU 核心最高温度。**
+双击 `DynabookFan.exe` 或左键点击托盘图标，中文小窗会在屏幕右下角打开，并保持在普通窗口上方。通过 `--tray` 登录启动时只显示托盘图标。三条进度条分别显示两路风扇的实测转速和系统温区 TZ02。**TZ02 不能代替 CPU 核心最高温度。**
 
 首次启动默认静音。点击下方按钮即可切换，程序把上次成功启用的档位记在 `HKCU\Software\DynabookFanControl\Profile`。下次启动会自动应用该档位，包括 Boost。
+
+v0.3.1 使用 Windows 系统时间差来计算 CPU 占用率，移除了会偶发 `Processor time (PDH 0x800007D6)` 的计数器。遇到短暂的采样错误会重新采集数据，详见[安全与恢复](docs/Safety.md)。
 
 | 档位 | 效果 |
 | --- | --- |
@@ -41,7 +43,9 @@
 
 **Written by AI (OpenAI Codex).** This experimental controller for the PORTEGE X30W-J is unaffiliated with Dynabook. Read the [safety notes](docs/Safety.md) before use.
 
-The Chinese panel opens in the lower-right corner. The three bars show both fan speeds and the TZ02 system thermal zone. TZ02 can differ from peak CPU core temperature. Click a button to switch profiles.
+Launch the app manually or click the tray icon to show the panel in the lower-right corner. It stays above ordinary windows until hidden. Starting with `--tray` keeps the panel hidden. The three bars show both fan speeds and the TZ02 system thermal zone. TZ02 can differ from peak CPU core temperature. Click a button to switch profiles.
+
+Version 0.3.1 measures CPU usage with GetSystemTimes to avoid the intermittent PDH processor-time error. Brief data errors trigger bounded resampling.
 
 - **静音 · Silent** starts by default on first use. It disables turbo boost and adjusts CPU frequency to reduce heat. Package power can exceed the 15 W threshold. Firmware can still raise fan speeds.
 - **增强 · Enhanced** anticipates loads around 28 W and maintains airflow through brief power dips. Sustained wattage depends on the platform.

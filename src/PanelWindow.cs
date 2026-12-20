@@ -28,7 +28,7 @@ namespace DynabookFan
         private System.Drawing.Icon icon;
         private Mode requested, remembered;
         private bool busy, suspended, stopped, closing;
-        private int change;
+        private int change, appliedChange;
         private Reading last;
 
         private T Get<T>(string name) where T : class { return (T)Window.FindName(name); }
@@ -132,7 +132,8 @@ namespace DynabookFan
             requested = mode;
             change++;
             stopped = false;
-            Render();
+            try { Render(); }
+            catch (Exception error) { StopAfterUiError(error); return; }
             Poll();
         }
 
@@ -144,9 +145,21 @@ namespace DynabookFan
             Mode mode = requested;
             try
             {
-                Reading data = await Task.Run(() => worker.Poll(generation, mode));
+                Reading data;
+                try { data = await Task.Run(() => worker.Poll(generation, mode)); }
+                catch (Exception error)
+                {
+                    if (closing) return;
+                    bool sameGeneration = generation == worker.Generation;
+                    if (!sameGeneration && error is OperationCanceledException) return;
+                    // Only a superseded sample with a clean release may yield to the new profile.
+                    if (sameGeneration && version != change && error is TransientSampleException) return;
+                    Fail(error);
+                    return;
+                }
                 if (data == null || closing || generation != worker.Generation || version != change) return;
                 last = data;
+                appliedChange = version;
                 if (remembered != data.Mode)
                 {
                     remembered = data.Mode;
@@ -163,13 +176,25 @@ namespace DynabookFan
             }
             catch (Exception error)
             {
-                if (!closing && generation == worker.Generation) Fail(error);
+                if (!closing) StopAfterUiError(error);
             }
             finally
             {
                 busy = false;
                 if (version != change && !closing && !stopped && !suspended) Poll();
             }
+        }
+
+        private void StopAfterUiError(Exception error)
+        {
+            // The worker may already have applied a profile before displaying it failed.
+            try { worker.Pause(); }
+            catch (Exception recovery)
+            {
+                error = new AggregateException("无法确认恢复状态。", error, recovery);
+            }
+            finally { if (!suspended) worker.Resume(); }
+            Fail(error);
         }
 
         private void Fail(Exception error)
@@ -193,7 +218,7 @@ namespace DynabookFan
             for (int i = 0; i < Modes.Length; ++i)
             {
                 bool selected = !stopped && requested == Modes[i];
-                bool active = selected && last != null && last.Mode == requested;
+                bool active = selected && last != null && last.Mode == requested && appliedChange == change;
                 buttons[i].Background = active ? Accent : Normal;
                 buttons[i].Foreground = active ? Dark : Light;
                 buttons[i].BorderBrush = selected && !active ? Accent : Brushes.Transparent;
@@ -222,7 +247,7 @@ namespace DynabookFan
                     " · " + last.Metrics.Temp.ToString("F1") + " °C";
         }
 
-        private void OnPower(object sender, PowerModeChangedEventArgs e)
+        internal void OnPower(object sender, PowerModeChangedEventArgs e)
         {
             if (e.Mode == PowerModes.StatusChange) return;
             if (e.Mode == PowerModes.Suspend)
@@ -246,7 +271,8 @@ namespace DynabookFan
                     worker.Resume();
                     change++;
                     last = null;
-                    Render();
+                    try { Render(); }
+                    catch (Exception error) { StopAfterUiError(error); return; }
                     Poll();
                 });
             }
@@ -257,24 +283,27 @@ namespace DynabookFan
         internal void Exit()
         {
             Finish();
-            Application.Current.Shutdown();
+            var app = Application.Current;
+            if (app != null) app.Shutdown();
         }
 
         internal void Finish()
         {
             if (closing) return;
             closing = true;
+            Exception failure = null;
+            try { worker.Pause(); } catch (Exception error) { failure = error; }
             timer.Stop();
             SystemEvents.PowerModeChanged -= OnPower;
             SystemEvents.DisplaySettingsChanged -= OnDisplay;
-            Application.Current.SessionEnding -= OnEnding;
+            var app = Application.Current;
+            if (app != null) app.SessionEnding -= OnEnding;
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             if (menu != null) menu.Dispose();
             if (icon != null) icon.Dispose();
-            try { worker.Pause(); }
-            catch (Exception error)
+            if (failure != null)
             {
-                MessageBox.Show("无法确认恢复状态，请检查风扇和 Windows 电源方案。\n" + error.Message, "Fan Control",
+                MessageBox.Show("无法确认恢复状态，请检查风扇和 Windows 电源方案。\n" + failure.Message, "Fan Control",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }

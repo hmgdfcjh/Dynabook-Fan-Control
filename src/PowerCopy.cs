@@ -109,9 +109,27 @@ namespace DynabookFan
                 applied = true;
                 lastMHz = mhz;
             }
+            return EffectiveLimit(userMax[0], userMax[1], mhz, ReadSource);
+        }
+
+        internal static int EffectiveLimit(uint acMax, uint dcMax, int mhz, Func<byte> readSource)
+        {
+            int ac = (int)Limited(acMax, mhz), dc = (int)Limited(dcMax, mhz);
+            // Both settings have been checked. A source change often makes no difference.
+            if (ac == dc) return ac;
+            switch (readSource())
+            {
+                case 0: return dc;
+                case 1: return ac;
+                default: throw new InvalidOperationException("Cannot determine the active AC or battery CPU limit.");
+            }
+        }
+
+        private static byte ReadSource()
+        {
             LocalPower status;
             if (!GetSystemPowerStatus(out status)) throw new Win32Exception(Marshal.GetLastWin32Error());
-            return (int)Limited(userMax[status.AC == 0 ? 1 : 0], mhz);
+            return status.AC;
         }
 
         public static void Recover(Guid original, Guid temporary)
