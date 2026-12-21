@@ -18,6 +18,7 @@ namespace DynabookFan
         private Process child;
         private Signals signals;
         private bool used, armed, disposed;
+        internal bool Expired { get { return heartbeat.ElapsedMilliseconds >= TimeoutMs; } }
 
         private sealed class Signals : IDisposable
         {
@@ -109,11 +110,13 @@ namespace DynabookFan
                 if (!armed || disposed) throw new InvalidOperationException("No active fan lease.");
                 try
                 {
-                    if (heartbeat.ElapsedMilliseconds >= TimeoutMs || child.HasExited || signals.Revoked.WaitOne(0))
+                    if (Expired) throw new InterruptedCycleException();
+                    if (child.HasExited || signals.Revoked.WaitOne(0))
                         throw new InvalidOperationException("Watchdog lease expired.");
                     signals.Ping.Set();
-                    if (!signals.Ack.WaitOne(1500) || heartbeat.ElapsedMilliseconds >= TimeoutMs
-                        || signals.Revoked.WaitOne(0) || child.HasExited)
+                    bool acknowledged = signals.Ack.WaitOne(1500);
+                    if (Expired) throw new InterruptedCycleException();
+                    if (!acknowledged || signals.Revoked.WaitOne(0) || child.HasExited)
                         throw new InvalidOperationException("Watchdog heartbeat was lost.");
                     heartbeat.Restart();
                 }

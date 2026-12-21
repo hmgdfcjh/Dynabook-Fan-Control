@@ -70,9 +70,10 @@ namespace DynabookFan
                     "SELECT Name FROM Win32_SystemDriver WHERE Name='DVALZ' AND State='Running'"))
                 using (var drivers = search.Get())
                 {
-                    if (drivers.Count != 1 || QueryDosDevice("TVALZ", target, target.Capacity) == 0
-                        || !String.Equals(target.ToString(), @"\Device\DVALZ", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("The original Dynabook DVALZ driver is unavailable.");
+                    if (drivers.Count != 1 || QueryDosDevice("TVALZ", target, target.Capacity) == 0)
+                        throw new DeviceNotReadyException("The original Dynabook DVALZ driver is unavailable.");
+                    if (!String.Equals(target.ToString(), @"\Device\DVALZ", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Unexpected DVALZ device path.");
                 }
                 var driver = FileVersionInfo.GetVersionInfo(Path.Combine(Environment.SystemDirectory, @"drivers\DVALZ.sys"));
                 if (driver.FileMajorPart != 4 || driver.FileMinorPart != 3

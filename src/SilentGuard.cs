@@ -10,9 +10,22 @@ using System.Threading;
 
 namespace DynabookFan
 {
+    internal sealed class SilentExpiredException : InvalidOperationException
+    {
+        internal SilentExpiredException(Exception cause = null) : base("Silent heartbeat expired.", cause) { }
+    }
+
+    internal sealed class SilentPlanChangedException : InvalidOperationException
+    {
+        internal SilentPlanChangedException(Exception cause = null)
+            : base("Windows power plan changed. Silent stopped.", cause) { }
+    }
+
     // Each selection gets a new guard. An expired selection cannot be resumed.
     internal sealed class SilentGuard : IDisposable
     {
+        internal const int ExpiredExitCode = 6;
+        internal const int Clean = 1, Changed = 2;
         private const int TimeoutMs = 8000;
         private const string SessionKey = "DYNABOOK_FAN_SILENT_SESSION";
         private const string LeaseName = @"Global\DynabookFan.X30WJ.750.SilentPlan";
@@ -20,10 +33,14 @@ namespace DynabookFan
         private const int OriginalId = 16, TemporaryId = 32, ErrorSize = 48, ErrorText = 52;
         private readonly object gate = new object();
         private readonly Stopwatch beat = new Stopwatch();
+        private readonly Guid? expectedOriginal;
         private Process child;
         private Link link;
         private Guid original, temporary;
         private bool disposed;
+
+        internal SilentGuard(Guid? expectedOriginal = null) { this.expectedOriginal = expectedOriginal; }
+        internal Guid Original { get { lock (gate) return original; } }
 
         // The parent sends only bounded frequencies, confirmation and stop signals.
         // Plan IDs travel exclusively from the child to the parent.
@@ -118,16 +135,25 @@ namespace DynabookFan
             }
         }
 
+        private void CheckAlive()
+        {
+            if (child.HasExited)
+            {
+                if (child.ExitCode == ExpiredExitCode) throw new TimeoutException(link.Error());
+                throw new InvalidOperationException(link.Error());
+            }
+            if (beat.ElapsedMilliseconds >= TimeoutMs) throw new TimeoutException("Silent selection expired.");
+        }
+
         private void WaitFor(EventWaitHandle signal)
         {
-            while (!signal.WaitOne(100))
-            {
-                if (child.HasExited) throw new InvalidOperationException(link.Error());
-                if (beat.ElapsedMilliseconds >= TimeoutMs)
-                    throw new TimeoutException("Silent watchdog did not respond.");
-            }
-            if (child.HasExited) throw new InvalidOperationException(link.Error());
-            if (beat.ElapsedMilliseconds >= TimeoutMs) throw new TimeoutException("Silent selection expired.");
+            while (!signal.WaitOne(100)) CheckAlive();
+            CheckAlive();
+        }
+
+        internal static void CheckOriginal(Guid? expected, Guid published)
+        {
+            if (expected.HasValue && published != expected.Value) throw new SilentPlanChangedException();
         }
 
         private void CacheIds()
@@ -151,8 +177,7 @@ namespace DynabookFan
                     Validate(mhz);
                     bool first = child == null;
                     if (first) Start();
-                    if (child.HasExited) throw new InvalidOperationException(link.Error());
-                    if (beat.ElapsedMilliseconds >= TimeoutMs) throw new TimeoutException("Silent selection expired.");
+                    CheckAlive();
                     beat.Restart();
                     link.Data.Write(Requested, mhz);
                     link.Request.Set();
@@ -160,6 +185,7 @@ namespace DynabookFan
                     {
                         WaitFor(link.Published);
                         CacheIds();
+                        CheckOriginal(expectedOriginal, original);
                         // The child may activate the copy only after the parent can rescue it.
                         link.Request.Set();
                     }
@@ -171,19 +197,34 @@ namespace DynabookFan
                 }
                 catch (Exception failure)
                 {
-                    string detail;
-                    try { detail = Finish(); }
+                    Exception detail;
+                    try { detail = Finish(failure); }
                     catch (Exception recovery)
                     {
                         throw new AggregateException("Silent mode failed and restoration is unverified.", failure, recovery);
                     }
-                    if (detail != null) throw new InvalidOperationException(detail, failure);
+                    if (detail != null) throw detail;
                     throw;
                 }
             }
         }
 
-        private string Finish()
+        internal static Exception Completion(int exitCode, int cleanup, Guid published, Guid active,
+            string error, Exception failure)
+        {
+            if (cleanup == Changed || (cleanup == Clean && published != Guid.Empty && active != published))
+                return new SilentPlanChangedException(failure);
+            if (cleanup != Clean || (exitCode != 0 && exitCode != ExpiredExitCode))
+                return new InvalidOperationException(error, failure);
+            if (exitCode == ExpiredExitCode || failure is TimeoutException)
+            {
+                if (published == Guid.Empty) return new InvalidOperationException(error, failure);
+                if (failure is TimeoutException) return new SilentExpiredException(failure);
+            }
+            return null; // Dispose succeeded. Apply still rethrows any unrelated failure.
+        }
+
+        private Exception Finish(Exception failure = null)
         {
             if (disposed) return null;
             disposed = true;
@@ -194,13 +235,19 @@ namespace DynabookFan
                 if (!child.WaitForExit(5000))
                     throw new TimeoutException("Silent watchdog still running. Power plan restoration is unverified.");
                 // Never race a live owner. A child can die after publishing but before activation.
-                bool clean = link.Data.ReadInt32(Restored) == 1;
-                if (!clean && link.Published.WaitOne(0))
+                int cleanup = link.Data.ReadInt32(Restored);
+                bool published = link.Published.WaitOne(0);
+                if (published)
                 {
                     if (temporary == Guid.Empty) CacheIds();
-                    PowerCopy.Recover(original, temporary);
+                    if (cleanup != Clean && cleanup != Changed) PowerCopy.Recover(original, temporary);
+                    // Publication and parent timeout can coincide, before the activation check ran.
+                    if (cleanup == Clean && expectedOriginal.HasValue && expectedOriginal.Value != original)
+                        return new SilentPlanChangedException(failure);
                 }
-                return clean && child.ExitCode == 0 ? null : link.Error();
+                Guid active = published && cleanup == Clean ? PowerCopy.Active() : Guid.Empty;
+                return Completion(child.ExitCode, cleanup, published ? original : Guid.Empty, active,
+                    link.Error(), failure);
             }
             finally
             {
@@ -213,8 +260,8 @@ namespace DynabookFan
         {
             lock (gate)
             {
-                string error = Finish();
-                if (error != null) throw new InvalidOperationException(error);
+                Exception error = Finish();
+                if (error != null) throw error;
             }
         }
 
@@ -259,6 +306,7 @@ namespace DynabookFan
                             finally { lease.ReleaseMutex(); }
                         }
                     }
+                    catch (SilentExpiredException ex) { channel.Report(ex.Message); return ExpiredExitCode; }
                     catch (Exception ex) { channel.Report(ex.Message); return 3; }
                 }
             }
@@ -268,7 +316,7 @@ namespace DynabookFan
         private static bool Active(Process owner, Link channel, Stopwatch age)
         {
             if (channel.Stop.WaitOne(0) || owner.HasExited) return false;
-            if (age.ElapsedMilliseconds >= TimeoutMs) throw new TimeoutException("Silent heartbeat expired.");
+            if (age.ElapsedMilliseconds >= TimeoutMs) throw new SilentExpiredException();
             return true;
         }
 
@@ -282,6 +330,7 @@ namespace DynabookFan
         private static int Supervise(Process owner, Link channel)
         {
             PowerCopy plan = null;
+            bool applied = false;
             var age = Stopwatch.StartNew();
             try
             {
@@ -300,7 +349,9 @@ namespace DynabookFan
                         if (!Next(owner, channel, age)) break;
                     }
                     if (!Active(owner, channel, age)) break;
+                    applied = false;
                     int result = plan.Apply(mhz);
+                    applied = true;
                     if (!Active(owner, channel, age)) break;
                     channel.Data.Write(Effective, result);
                     channel.Ack.Set();
@@ -309,8 +360,20 @@ namespace DynabookFan
             }
             finally
             {
-                if (plan != null) plan.Dispose();
-                channel.Data.Write(Restored, 1);
+                bool changed = false;
+                try
+                {
+                    if (applied)
+                    {
+                        changed = PowerCopy.Active() != plan.Temporary;
+                        if (!changed) plan.VerifyApplied();
+                    }
+                }
+                finally
+                {
+                    if (plan != null) plan.Dispose();
+                    channel.Data.Write(Restored, changed ? Changed : Clean);
+                }
             }
         }
     }

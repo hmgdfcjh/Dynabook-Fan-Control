@@ -43,7 +43,7 @@ namespace DynabookFan
             Reject(() => new CpuTimes(501, 860, 399).BusySince(start), true);
             Reject(() => new CpuTimes(550, 840, 500).BusySince(start), true);
 
-            foreach (uint status in new uint[] { 0x800007D4, 0x800007D5, 0x800007D6, 0x800007D7,
+            foreach (uint status in new uint[] { 0x800007D1, 0x800007D4, 0x800007D5, 0x800007D6, 0x800007D7,
                                                 0x800007D8, 0xC0000BBA, 0xC0000BC6 })
             {
                 int attempts = 0, baselines = 0;

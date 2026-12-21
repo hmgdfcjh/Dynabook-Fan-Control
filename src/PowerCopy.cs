@@ -84,17 +84,25 @@ namespace DynabookFan
             return existing == 0 ? (uint)mhz : Math.Min(existing, (uint)mhz);
         }
 
+        internal void VerifyApplied()
+        {
+            if (disposed || !applied || Active() != Temporary || ReadName(Temporary) != Label(Temporary))
+                throw new SilentPlanChangedException();
+            for (int i = 0; i < 2; i++)
+                if (Read(Temporary, Boost, i) != 0 || Read(Temporary, MaxMHz, i) != Limited(userMax[i], lastMHz))
+                    throw new InvalidOperationException("External CPU settings change. Silent stopped.");
+        }
+
         public int Apply(int mhz)
         {
             if (disposed) throw new ObjectDisposedException("PowerCopy");
             Guid id = Temporary, expected = applied ? id : Original;
-            if (Active() != expected || ReadName(id) != Label(id))
-                throw new InvalidOperationException("Windows power plan changed. Silent stopped.");
+            if (applied) VerifyApplied();
+            else if (Active() != expected || ReadName(id) != Label(id))
+                throw new SilentPlanChangedException();
             for (int i = 0; i < 2; i++)
             {
                 uint cap = Limited(userMax[i], mhz);
-                if (applied && (Read(id, Boost, i) != 0 || Read(id, MaxMHz, i) != Limited(userMax[i], lastMHz)))
-                    throw new InvalidOperationException("External CPU settings change. Silent stopped.");
                 if (!applied) Write(id, Boost, i, 0);
                 if (!applied || mhz != lastMHz) Write(id, MaxMHz, i, cap);
             }

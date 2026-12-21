@@ -74,12 +74,14 @@ namespace DynabookFan
             var signal = new EventWaitHandle(false, EventResetMode.AutoReset);
             var wake = Program.Listen(signal, panel);
             int phase = 0, beforeSleep = -1;
-            var deadline = DateTime.UtcNow.AddSeconds(12);
+            var deadline = DateTime.UtcNow.AddSeconds(20);
             timer.Tick += delegate
             {
                 if (phase == 0 && Active(view, "M1"))
                 {
                     Check(!view.IsVisible, "Tray startup showed the window");
+                    Check(panel.TrayActive, "Confirmed mode missing the active tray icon");
+                    Console.WriteLine("Native power subscription: " + panel.PowerRegistered);
                     signal.Set();
                     phase++;
                 }
@@ -130,20 +132,26 @@ namespace DynabookFan
                         ((ProgressBar)view.FindName("Bar0")).Value > 7500, "Rapid switches lost the final request");
                     beforeSleep = session.Generation;
                     panel.OnPower(panel, new PowerModeChangedEventArgs(PowerModes.Suspend));
+                    Check(!panel.TrayActive, "Suspension kept a colored tray icon");
                     phase++;
                 }
-                else if (phase == 6 && !((Button)view.FindName("M3")).IsEnabled)
+                else if (phase == 6 && !panel.Releasing && !((Button)view.FindName("M3")).IsEnabled)
                 {
                     Check(session.Generation != beforeSleep && session.Poll(session.Generation, Mode.Silent) == null,
                         "Paused session accepted a sample");
                     Check(!Active(view, "M3") && ((ProgressBar)view.FindName("Bar0")).Value == 0,
                         "Suspension left stale readings");
                     panel.OnPower(panel, new PowerModeChangedEventArgs(PowerModes.Resume));
+                    int generation = session.Generation;
+                    panel.OnPower(panel, new PowerModeChangedEventArgs(PowerModes.Resume));
+                    Check(session.Generation == generation && !panel.TrayActive,
+                        "Duplicate resume reset the session or exposed an unconfirmed profile");
                     phase++;
                 }
                 else if (phase == 7 && Active(view, "M3"))
                 {
-                    Check(((Button)view.FindName("M3")).IsEnabled && session.Poll(beforeSleep, Mode.Silent) == null,
+                    Check(panel.TrayActive && ((Button)view.FindName("M3")).IsEnabled &&
+                        session.Poll(beforeSleep, Mode.Silent) == null,
                         "Resume accepted work from the previous generation");
                     Press(view, "M1");
                     phase++;
@@ -151,6 +159,22 @@ namespace DynabookFan
                 else if (phase == 8 && Active(view, "M1"))
                 {
                     Check(((ProgressBar)view.FindName("Bar0")).Value < 4000, "Missing quiet sample after resume");
+                    panel.Fail(new SilentPlanChangedException());
+                    Check(!panel.TrayActive && !Active(view, "M1"), "Failure kept an active tray icon");
+                    panel.OnPower(panel, new PowerModeChangedEventArgs(PowerModes.Suspend));
+                    panel.OnPower(panel, new PowerModeChangedEventArgs(PowerModes.Resume));
+                    phase++;
+                }
+                else if (phase == 9 && !panel.Releasing)
+                {
+                    Check(!panel.TrayActive && ((TextBlock)view.FindName("Heading")).Text.Contains("控制已停"),
+                        "Resume cleared a permanent stop");
+                    Press(view, "M1");
+                    phase++;
+                }
+                else if (phase == 10 && Active(view, "M1"))
+                {
+                    Check(panel.TrayActive, "Successful manual retry left a gray tray icon");
                     phase++;
                     timer.Stop();
                     panel.Exit();
@@ -160,7 +184,7 @@ namespace DynabookFan
             app.Startup += delegate { panel.Start(true); timer.Start(); };
             try { app.Run(); }
             finally { wake.Unregister(null); signal.Dispose(); }
-            Check(phase == 9, "Tray loop failed at phase " + phase);
+            Check(phase == 11, "Tray loop failed at phase " + phase);
             Check(session.Poll(session.Generation, Mode.Boost) == null, "Exit left the session active");
         }
     }

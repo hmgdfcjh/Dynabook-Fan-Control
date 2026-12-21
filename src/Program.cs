@@ -6,8 +6,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("Dynabook Fan Control")]
 [assembly: AssemblyDescription("Experimental X30W-J fan controller written by AI (OpenAI Codex)")]
-[assembly: AssemblyVersion("0.3.2.0")]
-[assembly: AssemblyInformationalVersion("0.3.2-alpha")]
+[assembly: AssemblyVersion("0.3.3.0")]
+[assembly: AssemblyInformationalVersion("0.3.3-alpha")]
 
 namespace DynabookFan
 {

@@ -25,11 +25,21 @@ namespace DynabookFan
         private readonly TextBlock heading;
         private Forms.NotifyIcon tray;
         private Forms.ContextMenuStrip menu;
-        private System.Drawing.Icon icon;
+        private TrayIcons icons;
+        private PowerEvents powerEvents;
+        private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        private readonly WakeCycle wake = new WakeCycle();
+        private Task releasing;
+        private Guid? expectedPlan;
+        private long sampleStarted;
         private Mode requested, remembered;
-        private bool busy, suspended, stopped, closing;
+        private bool busy, stopped, closing;
         private int change, appliedChange;
         private Reading last;
+
+        internal bool TrayActive { get { return tray != null && tray.Icon == icons.Active; } }
+        internal bool Releasing { get { return releasing != null; } }
+        internal bool PowerRegistered { get { return powerEvents != null && powerEvents.Registered; } }
 
         private T Get<T>(string name) where T : class { return (T)Window.FindName(name); }
         private static Brush Ink(string hex)
@@ -73,7 +83,7 @@ namespace DynabookFan
             {
                 if (e.Key == Key.Escape) { e.Handled = true; Window.Hide(); }
             };
-            timer.Tick += delegate { Poll(); };
+            timer.Tick += delegate { Tick(); };
             Position();
             Render();
         }
@@ -88,6 +98,7 @@ namespace DynabookFan
         internal void Reveal()
         {
             if (closing) return;
+            if (wake.Sleeping) BeginWake(clock.ElapsedMilliseconds);
             if (!Window.IsVisible)
             {
                 Position();
@@ -99,17 +110,17 @@ namespace DynabookFan
 
         internal void Start(bool inTray)
         {
-            icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath);
+            icons = new TrayIcons();
             menu = new Forms.ContextMenuStrip();
             menu.Items.Add("显示窗口", null, delegate { Dispatch(Reveal); });
             menu.Items.Add(new Forms.ToolStripSeparator());
             menu.Items.Add("退出并恢复原厂", null, delegate { Dispatch(Exit); });
-            tray = new Forms.NotifyIcon { Icon = icon, Text = "Fan Control", ContextMenuStrip = menu, Visible = true };
+            tray = new Forms.NotifyIcon { Icon = icons.Inactive, Text = "Fan Control · 正在检查", ContextMenuStrip = menu, Visible = true };
             tray.MouseClick += delegate(object sender, Forms.MouseEventArgs e)
             {
                 if (e.Button == Forms.MouseButtons.Left) Dispatch(Reveal);
             };
-            SystemEvents.PowerModeChanged += OnPower;
+            powerEvents = new PowerEvents(Window, OnPower);
             SystemEvents.DisplaySettingsChanged += OnDisplay;
             Application.Current.SessionEnding += OnEnding;
             if (!inTray) Reveal();
@@ -127,8 +138,10 @@ namespace DynabookFan
 
         private void Request(Mode mode)
         {
-            if (closing || suspended) return;
+            if (closing || wake.Sleeping || Releasing) return;
             if (!stopped && mode == requested) return;
+            expectedPlan = null;
+            wake.Complete();
             requested = mode;
             change++;
             stopped = false;
@@ -137,27 +150,59 @@ namespace DynabookFan
             Poll();
         }
 
+        internal void Tick()
+        {
+            if (closing) return;
+            long now = clock.ElapsedMilliseconds;
+            bool gap = wake.MissedNotification(now);
+            bool stalled = busy && now - sampleStarted >= WakeCycle.GapMs;
+            if ((gap || stalled) && (wake.Sleeping || (!stopped && (last != null || busy))))
+                BeginWake(now);
+            Poll();
+        }
+
         private async void Poll()
         {
-            if (busy || closing || suspended || stopped) return;
+            if (busy || closing || Releasing || stopped || !wake.Ready(clock.ElapsedMilliseconds)) return;
             busy = true;
+            sampleStarted = clock.ElapsedMilliseconds;
             int version = change, generation = worker.Generation;
             Mode mode = requested;
+            Guid? plan = expectedPlan;
             try
             {
                 Reading data;
-                try { data = await Task.Run(() => worker.Poll(generation, mode)); }
+                try { data = await Task.Run(() => worker.Poll(generation, mode, plan)); }
                 catch (Exception error)
                 {
                     if (closing) return;
                     bool sameGeneration = generation == worker.Generation;
-                    if (!sameGeneration && error is OperationCanceledException) return;
-                    // Only a superseded sample with a clean release may yield to the new profile.
-                    if (sameGeneration && version != change && error is TransientSampleException) return;
+                    bool expired = error is SilentExpiredException || error is InterruptedCycleException;
+                    // Never discard a failed release or an ownership change, even on an obsolete poll.
+                    if (!sameGeneration && (error is OperationCanceledException || expired ||
+                        error is TransientSampleException || error is DeviceNotReadyException)) return;
+                    if (version != change && error is TransientSampleException) return;
+                    long now = clock.ElapsedMilliseconds;
+                    if ((expired || (now - sampleStarted >= WakeCycle.GapMs &&
+                        (error is TransientSampleException || error is DeviceNotReadyException))) && BeginWake(now)) return;
+                    if (wake.Retry(error, now)) return;
                     Fail(error);
                     return;
                 }
                 if (data == null || closing || generation != worker.Generation || version != change) return;
+                long received = clock.ElapsedMilliseconds;
+                if (received - sampleStarted >= WakeCycle.GapMs)
+                {
+                    expectedPlan = data.OriginalPlan;
+                    if (!BeginWake(received))
+                    {
+                        if (wake.Retry(new InterruptedCycleException(), received)) RetireSession();
+                        else StopAfterUiError(new InterruptedCycleException());
+                    }
+                    return;
+                }
+                wake.Complete();
+                expectedPlan = null;
                 last = data;
                 appliedChange = version;
                 if (remembered != data.Mode)
@@ -181,7 +226,7 @@ namespace DynabookFan
             finally
             {
                 busy = false;
-                if (version != change && !closing && !stopped && !suspended) Poll();
+                if (version != change) Poll();
             }
         }
 
@@ -193,36 +238,46 @@ namespace DynabookFan
             {
                 error = new AggregateException("无法确认恢复状态。", error, recovery);
             }
-            finally { if (!suspended) worker.Resume(); }
+            finally { if (!wake.Sleeping && !Releasing) worker.Resume(); }
             Fail(error);
         }
 
-        private void Fail(Exception error)
+        internal void Fail(Exception error)
         {
+            wake.Complete();
             stopped = true;
             last = null;
             Render();
             heading.ToolTip = "请检查风扇和电源方案。\n" + error.Message;
-            if (tray != null)
+            if (tray != null && !worker.Demo)
             {
-                tray.Text = "Fan Control · 控制已停";
                 tray.ShowBalloonTip(6000, "Fan Control", "控制已停，请检查风扇和电源方案。\n" + error.Message, Forms.ToolTipIcon.Error);
             }
         }
 
         private void Render()
         {
-            heading.Text = stopped ? "控制已停 · 点击档位重试" : worker.Demo ? "Fan Control  ·  模拟" : "Fan Control";
+            bool confirmed = !stopped && !wake.Sleeping && !wake.Recovering && !Releasing &&
+                last != null && last.Mode == requested && appliedChange == change;
+            string state = stopped ? "控制已停 · 点击档位重试" : wake.Sleeping ? "控制已暂停" :
+                wake.Recovering || Releasing ? "正在恢复 · " + Name(requested) : "正在检查 · " + Name(requested);
+            if (tray != null)
+            {
+                var icon = icons.For(confirmed);
+                if (tray.Icon != icon) tray.Icon = icon;
+                if (!confirmed) tray.Text = "Fan Control · " + state;
+            }
+            heading.Text = !confirmed ? state : worker.Demo ? "Fan Control  ·  模拟" : "Fan Control";
             heading.Foreground = stopped ? Warning : Light;
             if (!stopped) heading.ToolTip = null;
             for (int i = 0; i < Modes.Length; ++i)
             {
                 bool selected = !stopped && requested == Modes[i];
-                bool active = selected && last != null && last.Mode == requested && appliedChange == change;
+                bool active = selected && confirmed;
                 buttons[i].Background = active ? Accent : Normal;
                 buttons[i].Foreground = active ? Dark : Light;
                 buttons[i].BorderBrush = selected && !active ? Accent : Brushes.Transparent;
-                buttons[i].IsEnabled = !suspended;
+                buttons[i].IsEnabled = !wake.Sleeping && !Releasing;
                 System.Windows.Automation.AutomationProperties.SetItemStatus(buttons[i],
                     active ? "已启用" : selected ? "切换中" : "");
             }
@@ -235,7 +290,7 @@ namespace DynabookFan
             bars[0].Value = first;
             bars[1].Value = second;
             bars[2].Value = last == null ? 0 : last.Metrics.Temp;
-            if (last == null) return;
+            if (!confirmed) return;
 
             string status = Name(last.Mode);
             if (last.Mode == Mode.Silent)
@@ -249,33 +304,52 @@ namespace DynabookFan
 
         internal void OnPower(object sender, PowerModeChangedEventArgs e)
         {
-            if (e.Mode == PowerModes.StatusChange) return;
+            if (closing || e.Mode == PowerModes.StatusChange) return;
+            if (!Window.Dispatcher.CheckAccess())
+            {
+                Dispatch(delegate { OnPower(sender, e); });
+                return;
+            }
+            long now = clock.ElapsedMilliseconds;
             if (e.Mode == PowerModes.Suspend)
             {
-                Exception failure = null;
-                try { worker.Pause(); } catch (Exception ex) { failure = ex; }
-                Dispatch(delegate
-                {
-                    suspended = true;
-                    last = null;
-                    if (failure == null) Render(); else Fail(failure);
-                });
+                if (wake.Sleeping) return;
+                wake.Suspend(now);
+                RetireSession();
             }
-            else if (e.Mode == PowerModes.Resume)
+            else if (e.Mode == PowerModes.Resume) BeginWake(now);
+        }
+
+        private bool BeginWake(long now)
+        {
+            bool paired = wake.Sleeping;
+            if (stopped && !paired) return false;
+            if (!wake.Resume(now)) return false;
+            if (!paired) RetireSession();
+            else
             {
-                Dispatch(delegate
-                {
-                    suspended = false;
-                    try { worker.Pause(); }
-                    catch (Exception error) { worker.Resume(); Fail(error); return; }
-                    worker.Resume();
-                    change++;
-                    last = null;
-                    try { Render(); }
-                    catch (Exception error) { StopAfterUiError(error); return; }
-                    Poll();
-                });
+                if (!Releasing) worker.Resume();
+                Render();
             }
+            return true;
+        }
+
+        // Invalidate immediately, but never block the Windows power broadcast waiting for a helper.
+        private async void RetireSession()
+        {
+            if (last != null && last.Mode == Mode.Silent) expectedPlan = last.OriginalPlan;
+            last = null;
+            change++;
+            if (Releasing) { Render(); return; }
+            releasing = worker.PauseAsync();
+            Exception failure = null;
+            try { Render(); } catch (Exception error) { failure = error; }
+            try { await releasing; } catch (Exception error) { failure = error; }
+            releasing = null;
+            if (closing) return;
+            if (!wake.Sleeping) worker.Resume();
+            if (failure != null) Fail(failure);
+            else Render();
         }
 
         private void OnEnding(object sender, SessionEndingCancelEventArgs e) { Finish(); }
@@ -292,15 +366,17 @@ namespace DynabookFan
             if (closing) return;
             closing = true;
             Exception failure = null;
-            try { worker.Pause(); } catch (Exception error) { failure = error; }
             timer.Stop();
-            SystemEvents.PowerModeChanged -= OnPower;
+            if (powerEvents != null) powerEvents.Dispose();
+            try { if (Releasing) releasing.GetAwaiter().GetResult(); }
+            catch (Exception error) { failure = error; }
+            try { worker.Pause(); } catch (Exception error) { failure = error; }
             SystemEvents.DisplaySettingsChanged -= OnDisplay;
             var app = Application.Current;
             if (app != null) app.SessionEnding -= OnEnding;
             if (tray != null) { tray.Visible = false; tray.Dispose(); }
             if (menu != null) menu.Dispose();
-            if (icon != null) icon.Dispose();
+            if (icons != null) icons.Dispose();
             if (failure != null)
             {
                 MessageBox.Show("无法确认恢复状态，请检查风扇和 Windows 电源方案。\n" + failure.Message, "Fan Control",

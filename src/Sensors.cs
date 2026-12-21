@@ -98,7 +98,7 @@ namespace DynabookFan
             {
                 temperature = Add(@"\Thermal Zone Information(\_TZ.TZ02)\High Precision Temperature");
                 power = Add(@"\Energy Meter(RAPL_Package0_PKG)\Power");
-                Check(PdhCollectQueryData(query), "Prime counters");
+                Check(PdhCollectQueryData(query), "Prime counters", true);
                 previous = CpuTimes.Capture();
                 interval.Start();
             }
@@ -114,7 +114,7 @@ namespace DynabookFan
             if (status == 0) return;
             string detail = operation + " (PDH 0x" + status.ToString("X8") + ")";
             // Only data collection can retry. Never retry permission, handle or setup errors.
-            if (sample && ((status >= 0x800007D4 && status <= 0x800007D8)
+            if (sample && (status == 0x800007D1 || (status >= 0x800007D4 && status <= 0x800007D8)
                 || status == 0xC0000BBA || status == 0xC0000BC6))
                 throw new TransientSampleException(detail);
             throw new InvalidOperationException(detail);
@@ -123,7 +123,10 @@ namespace DynabookFan
         private IntPtr Add(string path)
         {
             IntPtr counter;
-            Check(PdhAddEnglishCounterW(query, path, UIntPtr.Zero, out counter), path);
+            uint status = PdhAddEnglishCounterW(query, path, UIntPtr.Zero, out counter);
+            if (status == 0x800007D1 || status == 0x800007D5 || status == 0xC0000BB8)
+                throw new DeviceNotReadyException("Counter not ready: " + path);
+            Check(status, path);
             return counter;
         }
 

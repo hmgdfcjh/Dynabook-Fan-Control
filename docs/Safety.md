@@ -12,6 +12,12 @@
 - [增强](../src/Policy.cs)在 TZ02 达到 75°C 时立即请求最高档。CPU 占用率 ≥85% 或封装功耗 ≥26 W 持续 2 秒也会触发。TZ02 低于 60°C、占用率 ≤60%、功耗 ≤20 W 三项同时持续 30 秒后，恢复按温度调速。Boost 始终请求双扇最高档。
 - 程序不改写 CPU 功耗限制，也不关闭过热保护。实际功耗可能持续超过静音的 15 W 阈值，也可能达不到增强的 28 W 散热目标。
 
+## 睡眠与休眠
+
+即使只显示托盘图标，程序也会监听 Windows 的挂起和恢复通知。挂起时，程序会暂停采样并尝试撤回控制。唤醒后，程序会重建控制会话。若漏收通知，检测到轮询中断至少 6 秒也会触发恢复。整个恢复期间托盘图标为灰色。
+
+唤醒约 1.2 秒后，程序开始尝试重新检查硬件并采样。若设备或传感器暂时不可用，最多再试三次，每次分别等待 2、4、8 秒。恢复前须确认旧会话已安全释放、硬件检查通过，静音档还需核对原电源计划。若检测到其他程序接管风扇、静音期间用户另选了电源计划，或无法确认释放成功，程序会停止自动恢复。图标保持灰色，检查下列项目后可点击档位重试。
+
 ## 如何确认恢复
 
 程序通过 [GetSystemTimes](https://learn.microsoft.com/zh-cn/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) 的内核、用户和空闲时间差计算 CPU 占用率。TZ02 和封装功耗仍从 Windows 性能计数器读取。遇到短暂计数异常时，丢弃该组读数，重建 CPU 时间基线，间隔至少 500 毫秒再采样，最多额外采两次。不会重复使用上次的有效读数。持续失败、温度数值越界或控制回读不符时，程序会尝试撤回控制。等读数恢复后，点击档位即可重新检查并启用。
@@ -23,6 +29,10 @@
 程序意外终止或失去响应时，独立看门狗会尝试恢复。系统卡死、驱动失效或断电可能阻止恢复。若温度持续升高而风扇没有响应，或程序报告恢复失败，请停止高负载任务、从托盘退出并核对散热和电源计划。如果仍无法确认散热正常，请保存工作并关机。
 
 ## Safety and recovery
+
+The app listens for Windows suspend and resume notifications even when hidden in the tray. On suspend it pauses sampling and attempts to release control. It rebuilds the session on wake or if polling stops for at least six seconds. The icon stays gray until the profile is confirmed.
+
+Hardware checks and fresh sampling can begin about 1.2 seconds after wake. If a device or sensor is temporarily unavailable, the app can retry three times, waiting 2, 4 and 8 seconds in turn. Recovery requires verified release of the previous session, successful hardware checks and, for Silent, a matching original power plan. If another controller takes over, the user changes plans during Silent or release cannot be verified, automatic recovery stops. Check the fans and power plan before selecting a profile to retry.
 
 CPU utilization uses [GetSystemTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) deltas. Temperature and package power still use PDH. Transient sample errors discard the entire reading and allow up to two fresh samples at least 500 ms apart. Persistent failure, out-of-range temperature or a control readback mismatch triggers an attempt to release control. Select a profile to retry after recovery.
 

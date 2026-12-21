@@ -40,6 +40,7 @@ namespace DynabookFan
             public void Arm() { watchdog.Arm(); }
             public void Pulse() { watchdog.Pulse(); }
             public bool ShouldRestore() { return watchdog.ShouldRestore(); }
+            internal bool Expired { get { return watchdog.Expired; } }
             public void Dispose() { watchdog.Dispose(); }
         }
 
@@ -142,6 +143,9 @@ namespace DynabookFan
             }
             else if (state.Demand0 != Levels.Demand(0, code0) || state.Demand1 != Levels.Demand(1, code1))
             {
+                var active = guard as Guard;
+                if (state.Demand0 == 0 && state.Demand1 == 0 && active != null && active.Expired)
+                    throw new InterruptedCycleException();
                 throw new InvalidOperationException("Fan request changed outside the control loop.");
             }
 

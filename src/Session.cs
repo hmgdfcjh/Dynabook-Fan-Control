@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Threading.Tasks;
 
 namespace DynabookFan
 {
@@ -9,6 +10,7 @@ namespace DynabookFan
         internal Metrics Metrics;
         internal Fans Fans;
         internal int CapMHz;
+        internal Guid? OriginalPlan;
     }
 
     // One sample per UI tick. If the UI freezes it cannot keep the watchdog alive.
@@ -34,7 +36,26 @@ namespace DynabookFan
 
         internal int Generation { get { return System.Threading.Volatile.Read(ref generation); } }
 
-        internal Reading Poll(int expected, Mode mode)
+        private void Initialize()
+        {
+            try
+            {
+                controller.Verify();
+                checkRecovery = false;
+                sensors = new Sensors();
+            }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                switch (error.NativeErrorCode)
+                {
+                    case 2: case 21: case 32: case 33: case 1167:
+                        throw new DeviceNotReadyException("Fan device not ready.", error);
+                    default: throw;
+                }
+            }
+        }
+
+        internal Reading Poll(int expected, Mode mode, Guid? expectedPlan = null)
         {
             lock (sync)
             {
@@ -42,15 +63,13 @@ namespace DynabookFan
                 if (Demo) return Simulate(clock.Elapsed.TotalSeconds + 120, mode);
                 try
                 {
+                    long started = clock.ElapsedMilliseconds;
                     if (mode != Mode.Silent) EndSilent();
-                    if (sensors == null)
-                    {
-                        controller.Verify();
-                        checkRecovery = false;
-                        sensors = new Sensors();
-                    }
+                    if (sensors == null) Initialize();
                     Metrics metric = sensors.Read();
                     if (expected != Generation) return null;
+                    if (clock.ElapsedMilliseconds - started >= WakeCycle.GapMs)
+                        throw new InterruptedCycleException();
                     if (mode != Mode.Original) checkRecovery = true;
                     Fans state = controller.Tick(mode, metric, clock.Elapsed.TotalSeconds,
                         () => expected != Generation);
@@ -60,12 +79,13 @@ namespace DynabookFan
                     {
                         if (expected != Generation) return null;
                         int requested = tuner.Step(metric, clock.Elapsed.TotalSeconds, state.Rpm0, state.Rpm1);
-                        if (silent == null) silent = new SilentGuard();
+                        if (silent == null) silent = new SilentGuard(expectedPlan);
                         cap = silent.Apply(requested);
                     }
                     return new Reading
                     {
-                        Mode = mode, Metrics = metric, Fans = state, CapMHz = cap
+                        Mode = mode, Metrics = metric, Fans = state, CapMHz = cap,
+                        OriginalPlan = silent == null ? (Guid?)null : silent.Original
                     };
                 }
                 catch (Exception failure)
@@ -116,9 +136,21 @@ namespace DynabookFan
             }
         }
 
+        internal Task PauseAsync()
+        {
+            // Invalidate in-flight work before returning to WM_POWERBROADCAST.
+            System.Threading.Interlocked.Increment(ref generation);
+            return Task.Run(new Action(PauseCore));
+        }
+
         internal void Pause()
         {
             System.Threading.Interlocked.Increment(ref generation);
+            PauseCore();
+        }
+
+        private void PauseCore()
+        {
             lock (sync)
             {
                 paused = true;

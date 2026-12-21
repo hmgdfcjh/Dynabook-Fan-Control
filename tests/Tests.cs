@@ -35,6 +35,10 @@ namespace DynabookFan
                     || PowerCopy.Limited(2400, 1600) != 1600)
                     throw new Exception("Silent must respect stricter limits");
                 Console.WriteLine("PASS quiet CPU tuning and user ceilings");
+                SilentWakeTests.Run();
+                WakeCycleTests.Run();
+                TrayIconTests.Run();
+                Console.WriteLine("PASS watchdog expiry, wake timing and grayscale tray icon");
                 ViewTests.Run(args);
                 Console.WriteLine("PASS compact panel, three profiles, tray and exit");
                 return 0;

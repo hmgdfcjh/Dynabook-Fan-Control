@@ -1,6 +1,6 @@
 # Dynabook Fan Control
 
-**v0.3.2-alpha · 由 AI（OpenAI Codex）编写 · Written by AI (OpenAI Codex)**
+**v0.3.3-alpha · 由 AI（OpenAI Codex）编写 · Written by AI (OpenAI Codex)**
 
 适用于 Dynabook PORTEGE X30W-J 的 Windows 双风扇控制工具。第三方实验项目，未获 Dynabook 官方认证。
 
@@ -14,7 +14,7 @@
 
 首次启动默认静音。点击下方按钮即可切换，程序把上次成功启用的档位记在 `HKCU\Software\DynabookFanControl\Profile`。下次启动会自动应用该档位，包括 Boost。
 
-v0.3.1 使用 Windows 系统时间差来计算 CPU 占用率，移除了会偶发 `Processor time (PDH 0x800007D6)` 的计数器。遇到短暂的采样错误会重新采集数据，详见[安全与恢复](docs/Safety.md)。
+**托盘图标变灰**表示档位尚未确认生效、控制暂停、正在恢复或控制已停。睡眠或休眠唤醒后，程序会尝试恢复之前的档位，确认生效后图标恢复彩色。若图标一直是灰色，点击图标查看状态。若显示“控制已停”，请先[检查风扇和电源计划](docs/Safety.md)，再点击档位重试。
 
 | 档位 | 效果 |
 | --- | --- |
@@ -45,7 +45,7 @@ v0.3.1 使用 Windows 系统时间差来计算 CPU 占用率，移除了会偶�
 
 Launch the app manually or click the tray icon to show the panel in the lower-right corner. It stays above ordinary windows until hidden. Starting with `--tray` keeps the panel hidden. The three bars show both fan speeds and the TZ02 system thermal zone. TZ02 can differ from peak CPU core temperature. Click a button to switch profiles.
 
-Version 0.3.1 measures CPU usage with GetSystemTimes to avoid the intermittent PDH processor-time error. Brief data errors trigger bounded resampling.
+**A gray tray icon** means the profile is pending confirmation, paused, recovering or stopped. After sleep or hibernation, the app tries to restore the previous profile. The icon returns to color once the profile is confirmed. If it stays gray, click the icon to check the status. If control has stopped, [check the fans and power plan](docs/Safety.md#safety-and-recovery) before clicking a profile to retry.
 
 - **静音 · Silent** starts by default on first use. It disables turbo boost and adjusts CPU frequency to reduce heat. Package power can exceed the 15 W threshold. Firmware can still raise fan speeds.
 - **增强 · Enhanced** anticipates loads around 28 W and maintains airflow through brief power dips. Sustained wattage depends on the platform.
