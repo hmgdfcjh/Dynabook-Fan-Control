@@ -20,6 +20,7 @@ namespace DynabookFan
         private int retries;
         internal bool Sleeping { get; private set; }
         internal bool Recovering { get; private set; }
+        internal int Attempts { get { return retries; } }
 
         internal bool MissedNotification(long now)
         {
@@ -52,11 +53,18 @@ namespace DynabookFan
             return !Sleeping && (!Recovering || now >= nextTry);
         }
 
+        internal static bool Transient(Exception error)
+        {
+            return error is TransientSampleException || error is DeviceNotReadyException ||
+                   error is InterruptedCycleException || error is SilentExpiredException;
+        }
+
+        // Login, ordinary sampling and wake share the same bounded retry budget.
+        // The caller has already verified release or has never applied a command.
         internal bool Retry(Exception error, long now)
         {
-            if (!Recovering || retries >= 3 ||
-                !(error is TransientSampleException || error is DeviceNotReadyException ||
-                  error is InterruptedCycleException || error is SilentExpiredException)) return false;
+            if (Sleeping || retries >= 3 || !Transient(error)) return false;
+            Recovering = true;
             nextTry = now + (2000L << retries++);
             return true;
         }

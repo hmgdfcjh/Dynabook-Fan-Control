@@ -12,15 +12,19 @@
 - [增强](../src/Policy.cs)在 TZ02 达到 75°C 时立即请求最高档。CPU 占用率 ≥85% 或封装功耗 ≥26 W 持续 2 秒也会触发。TZ02 低于 60°C、占用率 ≤60%、功耗 ≤20 W 三项同时持续 30 秒后，恢复按温度调速。Boost 始终请求双扇最高档。
 - 程序不改写 CPU 功耗限制，也不关闭过热保护。实际功耗可能持续超过静音的 15 W 阈值，也可能达不到增强的 28 W 散热目标。
 
-## 睡眠与休眠
+## 睡眠、休眠与自动重试
 
-即使只显示托盘图标，程序也会监听 Windows 的挂起和恢复通知。挂起时，程序会暂停采样并尝试撤回控制。唤醒后，程序会重建控制会话。若漏收通知，检测到轮询中断至少 6 秒也会触发恢复。整个恢复期间托盘图标为灰色。
+即使只显示托盘图标，程序也会监听 Windows 的挂起和恢复通知。挂起时，程序会暂停采样并尝试撤回控制。唤醒约 1.2 秒后，程序开始重新检查硬件并采样。若漏收通知，检测到轮询中断至少 6 秒也会触发恢复。
 
-唤醒约 1.2 秒后，程序开始尝试重新检查硬件并采样。若设备或传感器暂时不可用，最多再试三次，每次分别等待 2、4、8 秒。恢复前须确认旧会话已安全释放、硬件检查通过，静音档还需核对原电源计划。若检测到其他程序接管风扇、静音期间用户另选了电源计划，或无法确认释放成功，程序会停止自动恢复。图标保持灰色，检查下列项目后可点击档位重试。
+程序通过 [GetSystemTimes](https://learn.microsoft.com/zh-cn/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) 计算 CPU 占用率，通过 Windows 性能计数器读取 TZ02 和 RAPL 封装功耗。v0.3.4-alpha 按以下方式处理异常。
+
+- TZ02 有效且低于 85°C 时，若功耗为零、负值、超过 250 W 或非有限值，或 CPU 占用率无效，程序会丢弃整组读数并重建 CPU 时间基线。每次至少等 500 毫秒，**最多重采两次**。供电来源暂时不明时最多再查两次，DVALZ 驱动暂忙时最多再读一次。
+- 登录、运行或唤醒时，若可恢复的采样异常持续出现，或初始化所需的服务暂未就绪，程序会在确认旧会话已释放后**最多重试三次**，依次等待 2、4、8 秒。期间托盘图标为灰色，小窗显示重试次数。恢复档位前须通过硬件检查，静音档还会核对原电源计划。
+- 若 TZ02 数值无效或已达 85°C 但功耗或 CPU 数据不完整，程序会尝试撤回控制并**停止自动重试**。其他程序接管风扇、用户在静音期间另选电源计划、写入失败、控制回读不符、无法确认释放或用尽重试次数也会触发停控。
 
 ## 如何确认恢复
 
-程序通过 [GetSystemTimes](https://learn.microsoft.com/zh-cn/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) 的内核、用户和空闲时间差计算 CPU 占用率。TZ02 和封装功耗仍从 Windows 性能计数器读取。遇到短暂计数异常时，丢弃该组读数，重建 CPU 时间基线，间隔至少 500 毫秒再采样，最多额外采两次。不会重复使用上次的有效读数。持续失败、温度数值越界或控制回读不符时，程序会尝试撤回控制。等读数恢复后，点击档位即可重新检查并启用。
+可在文件资源管理器中打开 `%LOCALAPPDATA%\DynabookFanControl\diagnostics.log`，按时间查看异常读数、重试、恢复和停控记录。程序只在本机按事件记录，不上传日志。文件达到 128 KiB 后从头写入。若显示“控制已停”，请先检查风扇和电源计划，确认异常排除后再点击档位重试。
 
 正常退出时，程序会尝试撤回风扇请求并核对回读。原厂控制下，风扇仍可能继续排热。退出后可用 `DynabookFan.exe --probe` 检查两路请求和热控模式，正常基线为 `requests 0/0` 和 `thermal mode 0`。
 
@@ -30,11 +34,15 @@
 
 ## Safety and recovery
 
-The app listens for Windows suspend and resume notifications even when hidden in the tray. On suspend it pauses sampling and attempts to release control. It rebuilds the session on wake or if polling stops for at least six seconds. The icon stays gray until the profile is confirmed.
+The app listens for Windows power notifications even while hidden. On suspend it pauses sampling and attempts to release control. Hardware checks and fresh sampling begin about 1.2 seconds after wake. A polling gap of at least six seconds also triggers recovery.
 
-Hardware checks and fresh sampling can begin about 1.2 seconds after wake. If a device or sensor is temporarily unavailable, the app can retry three times, waiting 2, 4 and 8 seconds in turn. Recovery requires verified release of the previous session, successful hardware checks and, for Silent, a matching original power plan. If another controller takes over, the user changes plans during Silent or release cannot be verified, automatic recovery stops. Check the fans and power plan before selecting a profile to retry.
+CPU utilization uses [GetSystemTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) deltas. TZ02 and RAPL package power use Windows performance counters. Version 0.3.4-alpha handles failures as follows.
 
-CPU utilization uses [GetSystemTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes) deltas. Temperature and package power still use PDH. Transient sample errors discard the entire reading and allow up to two fresh samples at least 500 ms apart. Persistent failure, out-of-range temperature or a control readback mismatch triggers an attempt to release control. Select a profile to retry after recovery.
+- With a valid TZ02 below 85°C, the app discards the whole sample if package power is zero, negative, nonfinite or above 250 W, or if CPU usage is invalid. It resets its CPU time baseline and takes **up to two fresh samples** at least 500 ms apart. It retries an unknown power source twice and a busy DVALZ read once.
+- At sign-in, during use or after wake, the app can **retry up to three times** if sampling errors persist or startup services are temporarily unavailable. It verifies release first, then waits 2, 4 and 8 seconds before successive attempts. The tray icon stays gray and the panel shows the retry count. Recovery requires successful hardware checks and, for Silent, a matching original power plan.
+- The app attempts to release control and **stops retrying** if TZ02 is invalid or reaches 85°C with incomplete power or CPU data. Other reasons to stop include another controller taking over, a user changing plans during Silent, a failed write, a readback mismatch, unverified release or exhausting the retry limit.
+
+Open `%LOCALAPPDATA%\DynabookFanControl\diagnostics.log` in File Explorer to check abnormal readings, retries, recoveries and stops by timestamp. The app keeps this event log locally, never uploads it and starts over at 128 KiB. If control stops, check the fans and power plan before selecting a profile to retry.
 
 Before first use, note your current Windows power plan and keep the vents clear. Check compatibility and avoid other fan controllers. **× and Alt+F4 leave control active. Right-click the tray icon and choose exit to release the fans.** The last successful profile, even Boost, resumes on the next launch.
 

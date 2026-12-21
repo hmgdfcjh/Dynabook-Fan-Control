@@ -110,7 +110,8 @@ namespace DynabookFan
             var r = Running();
             r.Revoke = r.Recovered = true;
             r.State.Demand0 = r.State.Demand1 = 0;
-            r.Control.Release();
+            Check(r.Control.ReleaseAndConfirm(), "Missing confirmation after child recovery");
+            Check(!r.Control.ReleaseAndConfirm(), "A previous readback cannot confirm another release");
             Check(r.Restores == 0 && r.Disarms == 1, "Repeated a completed child recovery");
 
             r = Running();

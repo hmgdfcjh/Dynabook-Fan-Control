@@ -177,6 +177,37 @@ namespace DynabookFan
 
         private enum Operation { Rpm, Pwm, Demand, ThermalMode, LevelRequest }
 
+        // A failed write may already have reached the firmware. Only a read
+        // that failed at the Win32 transport layer can be repeated, once.
+        internal static uint Transfer(bool readOnly, Func<uint> exchange)
+        {
+            if (!readOnly) return exchange();
+            try { return exchange(); }
+            catch (Win32Exception error)
+            {
+                int code = error.NativeErrorCode;
+                // Not ready, sharing violation, lock violation, or device busy.
+                if (code != 21 && code != 32 && code != 33 && code != 170) throw;
+                Diagnostics.Record("DVALZ 读取暂时不可用，重试一次，Win32 " + code + "。");
+                Thread.Sleep(75);
+                return exchange();
+            }
+        }
+
+        private static uint Exchange(uint[] input, uint[] response)
+        {
+            uint size;
+            using (var handle = CreateFile(@"\\.\TVALZ", 0x80000000, 1, IntPtr.Zero, 3, 0, IntPtr.Zero))
+            {
+                int openError = Marshal.GetLastWin32Error();
+                if (handle.IsInvalid) throw new Win32Exception(openError);
+                Thread.Sleep(25);
+                if (!DeviceIoControl(handle, ControlCode, input, FrameSize, response, FrameSize, out size, IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            return size;
+        }
+
         // Each exchange is exactly six DWORDs. This is the complete operation allowlist.
         // No parameter can select an arbitrary address or a different write function.
         private static int Query(Operation operation, int fan, int code = 0)
@@ -204,15 +235,12 @@ namespace DynabookFan
                     throw new ArgumentOutOfRangeException("operation");
             }
 
-            uint[] response = new uint[6];
-            uint size;
-            using (var handle = CreateFile(@"\\.\TVALZ", 0x80000000, 1, IntPtr.Zero, 3, 0, IntPtr.Zero))
+            uint[] response = null;
+            uint size = Transfer(input[0] == FanGet, delegate
             {
-                if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
-                Thread.Sleep(25);
-                if (!DeviceIoControl(handle, ControlCode, input, FrameSize, response, FrameSize, out size, IntPtr.Zero))
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
-            }
+                response = new uint[6];
+                return Exchange(input, response);
+            });
             if (size != FrameSize || response[0] != 0 || response[1] != input[1])
                 throw new IOException("Invalid DVALZ reply for " + operation + " (0x" + response[0].ToString("X") + ").");
             switch (operation)

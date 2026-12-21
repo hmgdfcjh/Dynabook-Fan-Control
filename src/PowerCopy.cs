@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace DynabookFan
 {
@@ -125,11 +126,27 @@ namespace DynabookFan
             int ac = (int)Limited(acMax, mhz), dc = (int)Limited(dcMax, mhz);
             // Both settings have been checked. A source change often makes no difference.
             if (ac == dc) return ac;
-            switch (readSource())
+            // An AC transition can briefly report ACLineStatus = 255. Only repeat
+            // the source query, never the writes or plan activation above.
+            for (int attempt = 0; ; attempt++)
             {
-                case 0: return dc;
-                case 1: return ac;
-                default: throw new InvalidOperationException("Cannot determine the active AC or battery CPU limit.");
+                try
+                {
+                    byte source = readSource();
+                    if (source == 0) return dc;
+                    if (source == 1) return ac;
+                    if (source != 255 || attempt >= 2)
+                        throw new InvalidOperationException("无法确认供电状态，ACLineStatus=" + source + "。");
+                    Diagnostics.Record("供电状态暂时未知，重新读取。");
+                }
+                catch (Win32Exception error)
+                {
+                    int code = error.NativeErrorCode;
+                    // Device not ready, general device failure, busy, or retry.
+                    if (attempt >= 2 || (code != 21 && code != 31 && code != 170 && code != 1237)) throw;
+                    Diagnostics.Record("重新读取供电状态，Win32 " + code + "。");
+                }
+                Thread.Sleep(100);
             }
         }
 

@@ -159,20 +159,30 @@ namespace DynabookFan
                 else if (phase == 8 && Active(view, "M1"))
                 {
                     Check(((ProgressBar)view.FindName("Bar0")).Value < 4000, "Missing quiet sample after resume");
-                    panel.Fail(new SilentPlanChangedException());
+                    panel.AfterPollFailure(new TransientSampleException("RAPL"));
+                    Check(!panel.TrayActive && !Active(view, "M1") &&
+                        ((ProgressBar)view.FindName("Bar0")).Value == 0 &&
+                        ((TextBlock)view.FindName("Heading")).Text.Contains("1/3"),
+                        "An interrupted sample left stale state or failed to schedule recovery");
+                    phase++;
+                }
+                else if (phase == 9 && Active(view, "M1"))
+                {
+                    Check(panel.TrayActive, "Normal polling did not recover automatically");
+                    panel.AfterPollFailure(new SilentPlanChangedException());
                     Check(!panel.TrayActive && !Active(view, "M1"), "Failure kept an active tray icon");
                     panel.OnPower(panel, new PowerModeChangedEventArgs(PowerModes.Suspend));
                     panel.OnPower(panel, new PowerModeChangedEventArgs(PowerModes.Resume));
                     phase++;
                 }
-                else if (phase == 9 && !panel.Releasing)
+                else if (phase == 10 && !panel.Releasing)
                 {
                     Check(!panel.TrayActive && ((TextBlock)view.FindName("Heading")).Text.Contains("控制已停"),
                         "Resume cleared a permanent stop");
                     Press(view, "M1");
                     phase++;
                 }
-                else if (phase == 10 && Active(view, "M1"))
+                else if (phase == 11 && Active(view, "M1"))
                 {
                     Check(panel.TrayActive, "Successful manual retry left a gray tray icon");
                     phase++;
@@ -184,7 +194,7 @@ namespace DynabookFan
             app.Startup += delegate { panel.Start(true); timer.Start(); };
             try { app.Run(); }
             finally { wake.Unregister(null); signal.Dispose(); }
-            Check(phase == 11, "Tray loop failed at phase " + phase);
+            Check(phase == 12, "Tray loop failed at phase " + phase);
             Check(session.Poll(session.Generation, Mode.Boost) == null, "Exit left the session active");
         }
     }

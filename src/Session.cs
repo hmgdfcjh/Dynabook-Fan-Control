@@ -1,5 +1,7 @@
 using System;
 using System.Diagnostics;
+using System.Management;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 namespace DynabookFan
@@ -36,23 +38,38 @@ namespace DynabookFan
 
         internal int Generation { get { return System.Threading.Volatile.Read(ref generation); } }
 
+        // Only the read-only verification phase may reinterpret a service error as transient.
+        internal static bool BusyAtStartup(Exception error)
+        {
+            var wmi = error as ManagementException;
+            if (wmi != null)
+                return wmi.ErrorCode == ManagementStatus.Timedout || wmi.ErrorCode == ManagementStatus.TransportFailure ||
+                       wmi.ErrorCode == ManagementStatus.ServerTooBusy || wmi.ErrorCode == ManagementStatus.NotAvailable;
+            var rpc = error as COMException;
+            if (rpc != null)
+                return rpc.ErrorCode == unchecked((int)0x800706BA) || rpc.ErrorCode == unchecked((int)0x800706BB);
+            var win32 = error as System.ComponentModel.Win32Exception;
+            if (win32 == null) return false;
+            switch (win32.NativeErrorCode)
+            {
+                case 2: case 21: case 32: case 33: case 170: case 1167: case 1722: case 1723: return true;
+                default: return false;
+            }
+        }
+
         private void Initialize()
         {
             try
             {
                 controller.Verify();
                 checkRecovery = false;
-                sensors = new Sensors();
             }
-            catch (System.ComponentModel.Win32Exception error)
+            catch (Exception error)
             {
-                switch (error.NativeErrorCode)
-                {
-                    case 2: case 21: case 32: case 33: case 1167:
-                        throw new DeviceNotReadyException("Fan device not ready.", error);
-                    default: throw;
-                }
+                if (!BusyAtStartup(error)) throw;
+                throw new DeviceNotReadyException("风扇设备或系统服务尚未就绪。" + error.Message, error);
             }
+            sensors = new Sensors();
         }
 
         internal Reading Poll(int expected, Mode mode, Guid? expectedPlan = null)
@@ -114,12 +131,12 @@ namespace DynabookFan
             {
                 if (!Demo)
                 {
-                    controller.Release();
+                    bool verified = controller.ReleaseAndConfirm();
                     // A failed Tick may have already abandoned its lease to the watchdog.
                     // Persist the warning through close/suspend until a free baseline is verified.
                     if (checkRecovery)
                     {
-                        controller.Verify();
+                        if (!verified) controller.Verify();
                         checkRecovery = false;
                     }
                 }

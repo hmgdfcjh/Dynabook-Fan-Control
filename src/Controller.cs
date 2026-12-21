@@ -187,10 +187,17 @@ namespace DynabookFan
 
         public void Release()
         {
+            ReleaseAndConfirm();
+        }
+
+        // EndLease already read back both fan requests and the firmware thermal mode.
+        // Avoid a second WMI enumeration while Windows services are suspending.
+        internal bool ReleaseAndConfirm()
+        {
             lock (gate)
             {
                 policy.Reset();
-                EndLease();
+                return EndLease() != null;
             }
         }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Win32.SafeHandles;
@@ -12,10 +13,10 @@ namespace DynabookFan
         public double Watts;  // RAPL package average over this sample interval.
         public double Cpu;    // Total processor busy time in percent.
 
-        internal bool Valid()
-        {
-            return Temp >= 1 && Temp <= 125 && Watts >= 0 && Watts <= 250 && Cpu >= 0 && Cpu <= 100;
-        }
+        internal static bool ValidTemperature(double temp) { return temp >= 1 && temp <= 125; }
+        internal bool ValidPower() { return Watts >= 0 && Watts <= 250; }
+        internal bool ValidCpu() { return Cpu >= 0 && Cpu <= 100; }
+        internal bool Valid() { return ValidTemperature(Temp) && ValidPower() && ValidCpu(); }
     }
 
     internal sealed class TransientSampleException : InvalidOperationException
@@ -42,18 +43,21 @@ namespace DynabookFan
         {
             ulong idle, kernel, user;
             if (!GetSystemTimes(out idle, out kernel, out user))
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "GetSystemTimes failed.");
+            {
+                int code = Marshal.GetLastWin32Error();
+                throw new System.ComponentModel.Win32Exception(code, "读取 CPU 时间失败（Win32 " + code + "）。");
+            }
             return new CpuTimes(idle, kernel, user);
         }
 
         internal double BusySince(CpuTimes previous)
         {
             if (idle < previous.idle || kernel < previous.kernel || user < previous.user)
-                throw new TransientSampleException("CPU time went backwards.");
+                throw new TransientSampleException("CPU 累计时间倒退。");
             ulong dk = kernel - previous.kernel, du = user - previous.user, di = idle - previous.idle;
             // Windows includes idle time in kernel time. Subtract before converting to double.
             if (di > dk || (dk == 0 && du == 0))
-                throw new TransientSampleException("Invalid CPU time interval.");
+                throw new TransientSampleException("CPU 时间差异常（空闲 " + di + "，内核 " + dk + "，用户 " + du + "）。");
             return ((double)(dk - di) + du) / ((double)dk + du) * 100.0;
         }
     }
@@ -93,12 +97,12 @@ namespace DynabookFan
 
         public Sensors()
         {
-            Check(PdhOpenQueryW(IntPtr.Zero, UIntPtr.Zero, out query), "Open query");
+            Check(PdhOpenQueryW(IntPtr.Zero, UIntPtr.Zero, out query), "创建传感器查询");
             try
             {
-                temperature = Add(@"\Thermal Zone Information(\_TZ.TZ02)\High Precision Temperature");
-                power = Add(@"\Energy Meter(RAPL_Package0_PKG)\Power");
-                Check(PdhCollectQueryData(query), "Prime counters", true);
+                temperature = Add(@"\Thermal Zone Information(\_TZ.TZ02)\High Precision Temperature", "TZ02 温区");
+                power = Add(@"\Energy Meter(RAPL_Package0_PKG)\Power", "RAPL 封装功耗");
+                Check(PdhCollectQueryData(query), "初始化传感器", true);
                 previous = CpuTimes.Capture();
                 interval.Start();
             }
@@ -112,21 +116,26 @@ namespace DynabookFan
         internal static void Check(uint status, string operation, bool sample = false)
         {
             if (status == 0) return;
-            string detail = operation + " (PDH 0x" + status.ToString("X8") + ")";
-            // Only data collection can retry. Never retry permission, handle or setup errors.
-            if (sample && (status == 0x800007D1 || (status >= 0x800007D4 && status <= 0x800007D8)
+            string detail = operation + "（PDH 0x" + status.ToString("X8") + "）";
+            // Retry short-lived data errors on the same query. A missing object needs a fresh query.
+            if (sample && (status == 0x800007D1 || (status >= 0x800007D3 && status <= 0x800007D8)
                 || status == 0xC0000BBA || status == 0xC0000BC6))
-                throw new TransientSampleException(detail);
-            throw new InvalidOperationException(detail);
+                throw new TransientSampleException("暂时无法采集" + detail);
+            if (status == 0xC0000BB8 || status == 0x800007D1 || status == 0x800007D4 || status == 0x800007D5)
+                throw new DeviceNotReadyException("传感器尚未就绪，" + detail);
+            if (status == 5 || status == 0xC0000BDB)
+                throw new InvalidOperationException("权限不足，" + detail);
+            if (status == 6 || status == 0xC0000BBC)
+                throw new InvalidOperationException("查询句柄无效，" + detail);
+            if (status == 0xC0000BB9)
+                throw new InvalidOperationException("找不到计数器，" + detail);
+            throw new InvalidOperationException("传感器查询失败，" + detail);
         }
 
-        private IntPtr Add(string path)
+        private IntPtr Add(string path, string name)
         {
             IntPtr counter;
-            uint status = PdhAddEnglishCounterW(query, path, UIntPtr.Zero, out counter);
-            if (status == 0x800007D1 || status == 0x800007D5 || status == 0xC0000BB8)
-                throw new DeviceNotReadyException("Counter not ready: " + path);
-            Check(status, path);
+            Check(PdhAddEnglishCounterW(query, path, UIntPtr.Zero, out counter), name);
             return counter;
         }
 
@@ -140,6 +149,17 @@ namespace DynabookFan
             return result.Value;
         }
 
+        private static void CheckTemperature(double temp)
+        {
+            if (!Metrics.ValidTemperature(temp))
+                throw new InvalidOperationException("TZ02 温区读数异常（" + temp.ToString("R", CultureInfo.InvariantCulture) + " °C）。");
+        }
+
+        private static InvalidOperationException HotSample(double temp, string reason, Exception cause = null)
+        {
+            return new InvalidOperationException("TZ02 已达 " + temp.ToString("F1") + " °C，" + reason, cause);
+        }
+
         internal static Metrics ReadFresh(Func<Metrics> collect, Action resetCpu)
         {
             // Two extra half-second intervals at most. Never replay an old measurement.
@@ -148,17 +168,20 @@ namespace DynabookFan
                 try
                 {
                     Metrics sample = collect();
-                    if (!sample.Valid()) throw new InvalidOperationException("Invalid TZ02, RAPL or CPU reading.");
-                    if (sample.Watts == 0)
-                    {
-                        if (sample.Temp >= 85) throw new InvalidOperationException("High TZ02 with missing package power.");
-                        throw new TransientSampleException("No RAPL package energy.");
-                    }
-                    return sample;
+                    CheckTemperature(sample.Temp);
+                    string problem;
+                    if (!sample.ValidPower() || sample.Watts == 0)
+                        problem = "RAPL 封装功耗读数异常（" + sample.Watts.ToString("R", CultureInfo.InvariantCulture) + " W）。";
+                    else if (!sample.ValidCpu())
+                        problem = "CPU 占用率读数异常（" + sample.Cpu.ToString("R", CultureInfo.InvariantCulture) + "%）。";
+                    else return sample;
+                    if (sample.Temp >= 85) throw HotSample(sample.Temp, problem);
+                    throw new TransientSampleException(problem);
                 }
-                catch (TransientSampleException)
+                catch (TransientSampleException error)
                 {
                     if (attempt >= 2) throw;
+                    Diagnostics.Record("丢弃本次采样，准备第 " + (attempt + 1) + " 次重采。" + error.Message);
                     resetCpu();
                 }
             }
@@ -170,21 +193,20 @@ namespace DynabookFan
             if (wait > 0) Thread.Sleep((int)wait);
             uint status = PdhCollectQueryData(query);
             interval.Restart();
-            Check(status, "Read counters", true);
-            double temp = Value(temperature, "TZ02") / 10.0 - 273.15;
-            if (!(temp >= 1 && temp <= 125))
-                throw new InvalidOperationException("Invalid TZ02 temperature.");
+            Check(status, "温区及功耗数据", true);
+            double temp = Value(temperature, "TZ02 温区") / 10.0 - 273.15;
+            CheckTemperature(temp);
             try
             {
-                double watts = Value(power, "RAPL package") / 1000.0;
+                double watts = Value(power, "RAPL 封装功耗") / 1000.0;
                 CpuTimes current = CpuTimes.Capture();
                 double cpu = current.BusySince(previous);
                 previous = current;
                 return new Metrics { Temp = temp, Watts = watts, Cpu = cpu };
             }
-            catch (TransientSampleException error)
+            catch (InvalidOperationException error)
             {
-                if (temp >= 85) throw new InvalidOperationException("High TZ02 with incomplete telemetry.", error);
+                if (temp >= 85) throw HotSample(temp, error.Message, error);
                 throw;
             }
         }

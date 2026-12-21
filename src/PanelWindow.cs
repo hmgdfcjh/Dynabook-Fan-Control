@@ -136,6 +136,13 @@ namespace DynabookFan
 
         private void OnDisplay(object sender, EventArgs e) { Dispatch(Position); }
 
+        private void Notify(string text, Forms.ToolTipIcon kind)
+        {
+            if (tray == null || worker.Demo) return;
+            try { tray.ShowBalloonTip(6000, "Fan Control", text, kind); }
+            catch (Exception error) { Diagnostics.Record("托盘通知失败 " + error.GetType().Name); }
+        }
+
         private void Request(Mode mode)
         {
             if (closing || wake.Sleeping || Releasing) return;
@@ -177,16 +184,10 @@ namespace DynabookFan
                 {
                     if (closing) return;
                     bool sameGeneration = generation == worker.Generation;
-                    bool expired = error is SilentExpiredException || error is InterruptedCycleException;
                     // Never discard a failed release or an ownership change, even on an obsolete poll.
-                    if (!sameGeneration && (error is OperationCanceledException || expired ||
-                        error is TransientSampleException || error is DeviceNotReadyException)) return;
-                    if (version != change && error is TransientSampleException) return;
-                    long now = clock.ElapsedMilliseconds;
-                    if ((expired || (now - sampleStarted >= WakeCycle.GapMs &&
-                        (error is TransientSampleException || error is DeviceNotReadyException))) && BeginWake(now)) return;
-                    if (wake.Retry(error, now)) return;
-                    Fail(error);
+                    if (!sameGeneration && error is OperationCanceledException) return;
+                    if ((!sameGeneration || version != change) && WakeCycle.Transient(error)) return;
+                    AfterPollFailure(error);
                     return;
                 }
                 if (data == null || closing || generation != worker.Generation || version != change) return;
@@ -201,6 +202,7 @@ namespace DynabookFan
                     }
                     return;
                 }
+                if (wake.Recovering) Diagnostics.Record(Name(data.Mode) + " 已恢复，重试次数 " + wake.Attempts);
                 wake.Complete();
                 expectedPlan = null;
                 last = data;
@@ -213,7 +215,7 @@ namespace DynabookFan
                         try { Profiles.Save(data.Mode); }
                         catch (Exception)
                         {
-                            tray.ShowBalloonTip(5000, "Fan Control", "当前档位已生效，但未能保存启动偏好。", Forms.ToolTipIcon.Warning);
+                            Notify("当前档位已生效，但未能保存启动偏好。", Forms.ToolTipIcon.Warning);
                         }
                     }
                 }
@@ -230,6 +232,23 @@ namespace DynabookFan
             }
         }
 
+        // Session.Poll has already discarded the query and released any active controls.
+        // Cleanup failures are aggregates and never qualify for an automatic retry.
+        internal void AfterPollFailure(Exception error)
+        {
+            if (!wake.Retry(error, clock.ElapsedMilliseconds)) { Fail(error); return; }
+            ClearReading();
+            Diagnostics.Record(Name(requested) + " 等待第 " + wake.Attempts + " 次重试 " +
+                error.GetType().Name + " " + error.Message);
+            Render();
+        }
+
+        private void ClearReading()
+        {
+            if (last != null && last.Mode == Mode.Silent) expectedPlan = last.OriginalPlan;
+            last = null;
+        }
+
         private void StopAfterUiError(Exception error)
         {
             // The worker may already have applied a profile before displaying it failed.
@@ -244,15 +263,13 @@ namespace DynabookFan
 
         internal void Fail(Exception error)
         {
+            Diagnostics.Record(Name(requested) + " 已停控 " + error.GetType().Name + " " + error.Message);
             wake.Complete();
             stopped = true;
             last = null;
             Render();
             heading.ToolTip = "请检查风扇和电源方案。\n" + error.Message;
-            if (tray != null && !worker.Demo)
-            {
-                tray.ShowBalloonTip(6000, "Fan Control", "控制已停，请检查风扇和电源方案。\n" + error.Message, Forms.ToolTipIcon.Error);
-            }
+            Notify("控制已停，请检查风扇和电源方案。\n" + error.Message, Forms.ToolTipIcon.Error);
         }
 
         private void Render()
@@ -260,6 +277,7 @@ namespace DynabookFan
             bool confirmed = !stopped && !wake.Sleeping && !wake.Recovering && !Releasing &&
                 last != null && last.Mode == requested && appliedChange == change;
             string state = stopped ? "控制已停 · 点击档位重试" : wake.Sleeping ? "控制已暂停" :
+                wake.Attempts > 0 ? "正在重试 · " + Name(requested) + " " + wake.Attempts + "/3" :
                 wake.Recovering || Releasing ? "正在恢复 · " + Name(requested) : "正在检查 · " + Name(requested);
             if (tray != null)
             {
@@ -314,6 +332,7 @@ namespace DynabookFan
             if (e.Mode == PowerModes.Suspend)
             {
                 if (wake.Sleeping) return;
+                Diagnostics.Record(Name(requested) + " 收到挂起通知");
                 wake.Suspend(now);
                 RetireSession();
             }
@@ -325,6 +344,7 @@ namespace DynabookFan
             bool paired = wake.Sleeping;
             if (stopped && !paired) return false;
             if (!wake.Resume(now)) return false;
+            Diagnostics.Record(Name(requested) + (paired ? " 收到恢复通知" : " 恢复通知或采样超时，重新检查"));
             if (!paired) RetireSession();
             else
             {
@@ -337,8 +357,7 @@ namespace DynabookFan
         // Invalidate immediately, but never block the Windows power broadcast waiting for a helper.
         private async void RetireSession()
         {
-            if (last != null && last.Mode == Mode.Silent) expectedPlan = last.OriginalPlan;
-            last = null;
+            ClearReading();
             change++;
             if (Releasing) { Render(); return; }
             releasing = worker.PauseAsync();

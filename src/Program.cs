@@ -6,8 +6,8 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("Dynabook Fan Control")]
 [assembly: AssemblyDescription("Experimental X30W-J fan controller written by AI (OpenAI Codex)")]
-[assembly: AssemblyVersion("0.3.3.0")]
-[assembly: AssemblyInformationalVersion("0.3.3-alpha")]
+[assembly: AssemblyVersion("0.3.4.0")]
+[assembly: AssemblyInformationalVersion("0.3.4-alpha")]
 
 namespace DynabookFan
 {
@@ -62,6 +62,7 @@ namespace DynabookFan
                     if (!tray) reveal.Set();
                     return 0;
                 }
+                if (!demo) Diagnostics.Enable();
                 var worker = new Session(demo);
                 AppDomain.CurrentDomain.UnhandledException += delegate { try { worker.Pause(); } catch { } };
                 PanelWindow ui = null;
